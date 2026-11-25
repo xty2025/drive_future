@@ -1,0 +1,5 @@
+defaults:
+  - drivoR_gapfill_a28_proposals128
+  - _self_
+
+# Only the training data scope changes; the Proposal128 model stays identical.

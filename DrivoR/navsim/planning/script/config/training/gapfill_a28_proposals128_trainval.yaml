@@ -1,0 +1,21 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - gapfill_defaults
+  - override /agent: drivoR_gapfill_a28_proposals128_trainval
+  - _self_
+
+experiment_name: training_drivoR_gapfill_a28_proposals128_trainval
+
+# The launcher selects run_training_full.py to merge train/val before loading data.
+runtime:
+  training_data_scope: trainval
+  validation_is_training_subset: true
+agent:
+  scheduler_args:
+    dataset_size: 103288
+full_training:
+  reference_experiment: A28-Proposal128-navtrain
+  validation_role: training_subset_monitor

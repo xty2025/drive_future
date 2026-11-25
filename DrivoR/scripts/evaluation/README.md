@@ -82,3 +82,14 @@ bash DrivoR/scripts/evaluation/run_drivor_action_dit_trained_nav1_evaluation.sh 
 已核对权重的 epoch=24、global_step=33250，完成脚本语法和配置检查，并用该 checkpoint 跑通真实测试数据的双 A100/BF16 推理与 CPU 进程池评分。Smoke 场景上限为 2，实际与 metric cache 交集为 1 个场景，成功评分 1 个；该检查不代表全量 navtest 成绩。
 
 验证记录：[validation.json](../../../artifacts/drivor_action_dit_v3_evaluation_20261015/validation.json)。
+
+
+## 固定seed=2的独立navtest与99组复测
+
+2026-10-31起，`run_pdm_score_multi_gpu.py`默认基础seed=2，并按场景token固定候选噪声，隔离每个场景的CPU/CUDA/NumPy/Python随机状态。训练和每轮val策略不变。99组复测使用4个8节点×8GPU的DLC，每节点顺序跑3～4组，统一FP32，输出到各原评测目录的新子目录。
+
+所有训练后自动navtest入口现在都显式传入`seed=2`：覆盖原Action-DiT、Register、Diverse8、普通Transformer、World/Bank、Pseudo-expert、原半量和Method17半量/navtrain/trainval。即使训练使用其它seed，自动测试仍使用基础seed2。共用评测launcher也显式设置默认`seed=2`，每次测试会写入`seed_protocol.json`。
+
+这里固定的是同一场景的Action/Register采样噪声，而不是对每个场景重复使用同一组噪声；场景seed由`(2 + int(scene_token, 16)) mod 2**64`得到。独立手工评测如需做多seed对照，仍可在共用评测命令末尾显式指定`seed=N`。
+
+[完整说明、4个启动命令及任务JSON](../../DRIVOR_SEED2_RETEST.md)。

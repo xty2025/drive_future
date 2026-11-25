@@ -1,0 +1,16 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# Keep Method17's 384x384 future images. Encode each frame independently;
+# latent [48,1,24,24] -> four 48-D targets.
+config:
+  future_register:
+    image_size: [384, 384]
+    frames_root: ${oc.env:DRIVOR_DIVERSE8_FRAMES_ROOT,${oc.env:NAVSIM_EXP_ROOT}/world4scorer_data/frames_diverse8}
+    target_kind: wan_vae
+    pooling_grid: [2, 2]
+    teacher_batch_size: 4
+    vae:
+      source_file: /cpfs29jb/data/zhaozc/project/FastWam_re/src/fastwam/models/wan22/wan_video_vae.py
+      checkpoint_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.2-TI2V-5B

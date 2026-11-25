@@ -1,0 +1,12 @@
+defaults:
+  - drivoR_half_a28_dit1024_24l_random
+  - _self_
+
+# L-size random DiT: [R32,A8], Register 0..31 and Action 0..7.
+config:
+  future_register:
+    token_order: register_first
+    attention_mode: register_reads_action
+    rope_mode: separate
+    action_pe: none
+

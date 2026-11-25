@@ -1,0 +1,21 @@
+defaults:
+  - drivoR_method17
+  - _self_
+
+_target_: navsim.agents.drivoR_action_dit.x_l1.DrivoRActionDiTDiverseGTXL1Agent
+
+# H + 0.5 D8 physical L1 on the same random L DiT, without future modules/targets.
+# A retains its original positions 0..7 when the entire Register segment is absent.
+config:
+  long_trajectory_additional_poses: 0
+  multi_gt:
+    enabled: false
+  action_dit:
+    rope_mode: continuous
+    action_pe: none
+  pseudo_expert:
+    enabled: true
+  future_register:
+    enabled: false
+    scorer:
+      enabled: false

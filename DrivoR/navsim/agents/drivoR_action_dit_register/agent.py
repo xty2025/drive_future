@@ -52,6 +52,13 @@ class DrivoRActionRegisterAgent(DrivoRActionDiTAgent):
                 builders.append(PseudoExpertTargetBuilder(self._config.pseudo_expert))
         return builders
 
+    def get_validation_target_builders(self):
+        # Joint planning validation consumes current images, human trajectory
+        # and Oracle labels, never future RGB. Stage1 still validates its future loss.
+        if self._config.future_register.get('stage', 'joint') == 'future_only':
+            return self.get_target_builders()
+        return [DrivoRTargetBuilder(self._config)]
+
     def compute_loss(self, features, targets, pred):
         future = pred['_register_loss']
         weight = float(self._config.future_register.loss_weight)
@@ -85,6 +92,8 @@ class DrivoRActionRegisterAgent(DrivoRActionDiTAgent):
     @torch.no_grad()
     def _after_optimizer_step(self, optimizer, args, kwargs):
         model = self._drivor_model
+        if self._config.image_backbone.get('family') in ('wan_vae', 'native_video_vae'):
+            return  # Both VAE encoders are permanently frozen; there is no EMA source.
         model.ema_teacher.update(model.image_backbone.native_vit)
 
     def get_training_callbacks(self):

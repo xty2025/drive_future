@@ -46,7 +46,7 @@ PY
     DRIVOR_EXPERIMENT="${DRIVOR_EVAL_EXPERIMENT:-eval_navtest_action_dit_dinov3_vitl_${DRIVOR_REGISTER_VARIANT}}" \
     NPROC_PER_NODE="${DRIVOR_EVAL_GPUS:-${NPROC_PER_NODE:-${GPU_NUM:-8}}}" \
     bash "${DRIVOR_REGISTER_ROOT}/scripts/evaluation/run_drivor_action_dit_dinov3_vitl_register_evaluation.sh" \
-        "${DRIVOR_REGISTER_VARIANT}" "${DRIVOR_REGISTER_CKPT}"
+        "${DRIVOR_REGISTER_VARIANT}" "${DRIVOR_REGISTER_CKPT}" seed=2
 fi
 
 # DLC_POST_RUN_RETENTION_20261020: opt-in only for the four verified running jobs.

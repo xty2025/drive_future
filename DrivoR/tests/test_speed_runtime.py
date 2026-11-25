@@ -64,6 +64,21 @@ def test_new_run_does_not_resume_another_run(tmp_path):
     assert resolve_train_checkpoint(new_run, str(old_run / 'last.ckpt'), False) == str(old_run / 'last.ckpt')
 
 
+def test_resume_discovers_zero_checkpoint_directories(tmp_path):
+    saved = tmp_path / 'lightning_logs/version_0/checkpoints/epoch=9-step=6650.ckpt'
+    saved.mkdir(parents=True)
+    (saved / 'latest').write_text('checkpoint')
+    assert resolve_train_checkpoint(tmp_path) == str(saved)
+    incomplete = saved.with_name('epoch=10-step=7315.ckpt')
+    incomplete.mkdir()
+    assert resolve_train_checkpoint(tmp_path) == str(saved)
+    last = saved.with_name('last.ckpt')
+    last.mkdir()
+    (last / 'latest').write_text('checkpoint')
+    assert resolve_train_checkpoint(tmp_path) == str(last)
+    assert resolve_train_checkpoint(tmp_path, auto_resume=False) is None
+
+
 def test_bfloat16_candidates_cross_numpy_boundary_as_float32():
     agent = DrivoRAgent.__new__(DrivoRAgent)
     nn.Module.__init__(agent)

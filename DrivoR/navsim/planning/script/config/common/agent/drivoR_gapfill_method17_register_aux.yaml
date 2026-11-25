@@ -1,0 +1,10 @@
+defaults:
+  - drivoR_method17
+  - _self_
+
+# Preserve the complete Method17 H+D8 future prediction/loss path.
+# Only remove predicted Register features from Scorer inputs and its fusion layers.
+config:
+  future_register:
+    scorer:
+      enabled: false

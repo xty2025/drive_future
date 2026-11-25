@@ -266,6 +266,76 @@ MODELS.update({
 })
 
 
+SEED_RETEST = "seed2_20261031_121442"
+
+
+def _seeded_exp(family, variant, color, contrast, eval_run, retest=SEED_RETEST, config="input_config/config.yaml"):
+    """Fixed-seed FP32 navtest evaluation (navsim_scene_seed_v1, base seed 2, one scene per forward): the agent is
+    built from the evaluation's saved config and samples with the same per-scene seed, so its outputs reproduce the
+    evaluation CSV. retest: the run directory under eval_run (the 10-31 retest batch; "" for evaluations that ran the
+    seed protocol directly, whose Hydra config is code/hydra/config.yaml). contrast: the factor the scene groups
+    compare (columns with the first value = reference)."""
+    run = vpb.DRIVOR_ROOT / "exp" / eval_run / retest
+    protocol = run / "seed_protocol.json"
+    checkpoint = json.loads(protocol.read_text())["checkpoint"] if protocol.is_file() else None
+    return dict(family=family, variant=variant, color=color, contrast=contrast, bf16=False, seed=2, overrides=[],
+                config=run / config, checkpoint=checkpoint, eval_dir=run)
+
+
+# A28 (Action-DiT 256, 30 layers, pretrained) and Method17 (L DiT 1024 x 24 layers, random init, segmented RoPE), each
+# trained on navtrain_half (42,555 scenes, 16,625 steps), on navtrain (85,109 scenes, 33,250 steps) and on trainval
+# (103,288 scenes, 40,350 steps); same recipe otherwise (the Method17 half/navtrain configs differ only in the data).
+MODELS.update({
+    "scale_a28_half": _seeded_exp(
+        "A28", "half 42k", "#86b6ef", "half 42k",
+        "navtrain_half_ablations/ke/eval_navtest_drivoR_half_a28/half_a28_seed2_after_dlcatlogbw4zbpn3_20261024_231341"),
+    "scale_a28_navtrain": _seeded_exp(
+        "A28", "navtrain 85k", "#256abf", "navtrain 85k",
+        "ke/eval_navtest_action_dit_dinov3_vitl_human_xl1_diverse8_l1_register_scorer/action_dit_human_xl1_diverse8_l1_"
+        "register_scorer_seed2_20261022_210127"),
+    "scale_a28_trainval": _seeded_exp(
+        "A28", "trainval 103k", "#184f95", "trainval 103k",
+        "ke/eval_navtest_action_dit_dinov3_vitl_human_xl1_diverse8_l1_register_scorer_trainval_full/"
+        "a28_trainval_full_seed2_after_dlc16mhamjyg8qtw_20261026_003951"),
+    "scale_m17_half": _seeded_exp(
+        "Method17", "half 42k", "#9d92d8", "half 42k",
+        "method17_half_ablations/ke/eval_navtest_drivoR_half_method17_baseline/half_method17_baseline_seed2_after_"
+        "dlcqj93bfsea2kzc_20261029_220913"),
+    "scale_m17_navtrain": _seeded_exp(
+        "Method17", "navtrain 85k", "#4a3aa7", "navtrain 85k",
+        "method17_full_data/ke/eval_navtest_drivoR_method17_navtrain/method17_navtrain_seed2_after_dlcrd7vgrx8497pl_"
+        "20261030_152427"),
+    "scale_m17_trainval": _seeded_exp(
+        "Method17", "trainval 103k", "#2e2470", "trainval 103k",
+        "method17_full_data/ke/eval_navtest_drivoR_method17_trainval/method17_trainval_seed2_after_dlcrd7vgruhrjp07_"
+        "20261030_152427"),
+})
+# A27 (pretrained Action-DiT, H+D8 future as auxiliary loss only, scorer without registers), trained twice with the
+# same config and seed 2 on navtrain (A28_FAMILY_HISTORY_AND_CURRENT_20261106.md: 94.1242 vs 93.6870). Both
+# evaluations ran the seed protocol directly; their eval configs differ only in names and checkpoint path.
+GAPFILL = "action_dit_method17_gapfill/ke/"
+MODELS.update({
+    "a27_run1": _seeded_exp(
+        "A27", "run 1 (11-04)", "#256abf", "run 1",
+        GAPFILL + "eval_navtest_drivoR_gapfill_original_pretrained_a27/gapfill_original_pretrained_a27_seed2_20261104_013857",
+        retest="", config="code/hydra/config.yaml"),
+    "a27_run2": _seeded_exp(
+        "A27", "run 2 (11-07)", "#eb6834", "run 2",
+        GAPFILL + "eval_navtest_drivoR_gapfill_a27_repeat/gapfill_a27_repeat_seed2_20261107_162126",
+        retest="", config="code/hydra/config.yaml"),
+})
+# How the figures describe sampling noise; seeded runs switch to the fixed-seed wording (main, models.json).
+NOISE = {"figure": "Action-DiT columns start from the same noise in this scene (the evaluation used other noise); "
+                   "DrivoR is deterministic.",
+         "overview": "Action-DiT columns from the same noise per scene",
+         "summary": "Action-DiT 每个场景用同一份初始噪声（与评测时不同），DrivoR 是确定性的，重跑应与评测 CSV 一致。"}
+NOISE_SEEDED = {"figure": "Every column samples with its evaluation's fixed per-scene seed (navsim_scene_seed_v1, "
+                          "base 2, FP32, one scene per forward), so its output equals the evaluation CSV.",
+                "overview": "every model with its evaluation's fixed per-scene seed",
+                "summary": "每个模型都按其评测的固定逐场景 seed（navsim_scene_seed_v1，base 2，FP32，每次 forward 一个场景）"
+                           "重跑，输出应与评测 CSV 逐场景一致。"}
+
+
 GROUP_ORDER = ("ref_better", "other_better", "disagree", "scorer_miss", "low_coverage", "all_good")
 STAT_KEYS = ("selected_true", "selected_pred", "best_true", "num_good", "spread_lat_m", "spread_long_m", "min_ade_m")
 
@@ -277,6 +347,8 @@ def parse_args():
     parser.add_argument("--test-pool", type=int, default=160, help="navtest scenes run and scored to pick from")
     parser.add_argument("--train-pool", type=int, default=160, help="navtrain scenes run and scored to pick from")
     parser.add_argument("--train-logs", type=int, default=6, help="random training logs of the train pool")
+    parser.add_argument("--train-scene-filter", default="navtrain",
+                        help="scene filter of the train pool, e.g. navtrain_half: scenes every model trained on")
     parser.add_argument("--test-tokens", nargs="*", help="explicit navtest tokens instead of a pool")
     parser.add_argument("--train-tokens", nargs="*", help="explicit navtrain tokens instead of a pool")
     parser.add_argument("--splits", nargs="+", default=["test", "train"], choices=list(SPLITS))
@@ -376,15 +448,15 @@ def compute_records(args, specs):
     from hydra.utils import instantiate
 
     from navsim.agents.drivoR.proposal_analysis import (
-        compose_eval_config, load_agent, run_proposals, union_sensor_config)
+        compose_eval_config, load_agent, load_agent_from_config, run_proposals, union_sensor_config)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     cfg = compose_eval_config()
     vpb._SIMULATOR, vpb._SCORER = instantiate(cfg.simulator), instantiate(cfg.scorer)  # inherited by the pool
     labels = [spec["label"] for spec in specs]
-    families = [spec["family"] for spec in specs]
-    agents = {spec["label"]: load_agent(compose_eval_config(spec["overrides"]), spec["checkpoint"], device)
-              for spec in specs}
+    contrast = [spec.get("contrast", spec["family"]) for spec in specs]
+    agents = {spec["label"]: load_agent_from_config(spec["config"], device) if "config" in spec
+              else load_agent(compose_eval_config(spec["overrides"]), spec["checkpoint"], device) for spec in specs}
     sensor_config = union_sensor_config(agents)
     multi_gt_loader = MultiTrajectoryTargetBuilder(OmegaConf.create(
         {"root": str(args.multi_gt_root), "max_gt": 4, "missing_policy": "original"}))
@@ -404,13 +476,15 @@ def compute_records(args, specs):
         elif split == "test":
             tokens, randoms = test_pool(eval_scores, cache_paths, args.test_pool, rng)
         else:
-            _, tokens = sample_navtrain_tokens(cache_paths, args.train_logs, args.train_pool, rng)
+            _, tokens = sample_navtrain_tokens(cache_paths, args.train_logs, args.train_pool, rng,
+                                               args.train_scene_filter)
             randoms = set(tokens)
         loader = make_scene_loader(split, [log_of(cache_paths, t) for t in tokens], tokens, sensor_config)
         tokens = [t for t in tokens if t in loader.scene_frames_dicts]
         print(f"[{split}] running {len(labels)} models on {len(tokens)} scenes", flush=True)
         outputs = run_proposals(agents, loader, tokens, device, args.batch_size, args.loader_workers, args.seed,
-                                {spec["label"]: spec["bf16"] for spec in specs if "bf16" in spec})
+                                {spec["label"]: spec["bf16"] for spec in specs if "bf16" in spec},
+                                {spec["label"]: spec["seed"] for spec in specs if "seed" in spec})
         # One task per scene: 64 proposals of every model in column order, then the human GT.
         tasks = [(cache_paths[t], np.concatenate([outputs[label][t]["proposals"] for label in labels]
                                                  + [outputs[labels[0]][t]["human"][None]])) for t in tokens]
@@ -426,7 +500,7 @@ def compute_records(args, specs):
                            "eval_csv_pdms": eval_scores[label].get(t, np.nan) if eval_scores else np.nan}
                           for i, label in enumerate(labels)]
 
-        picked = [("manual", t) for t in tokens] if explicit else pick_groups(stats, families, args.per_group, rng)
+        picked = [("manual", t) for t in tokens] if explicit else pick_groups(stats, contrast, args.per_group, rng)
         records[split] = []
         for group, t in picked:
             multi_gt = np.zeros((0, 8, 3), dtype=np.float32)
@@ -492,8 +566,7 @@ def summary_text(record, labels, families, mets):
         lines.append(f"{'navtest eval CSV':24}" + "".join(f"{value:>{width}.3f}" for value in record["eval_csv"]))
     lines += ["", f"human GT PDMS {record['human_row'][SCORE]:.3f}"
               + (f"   ·   multi-GT training targets: {len(record['multi_gt'])}" if len(record["multi_gt"]) else ""),
-              "Action-DiT columns start from the same noise in this scene (the evaluation used other noise); "
-              "DrivoR is deterministic.",
+              NOISE["figure"],
               "Spread: std of the 64 endpoints at 4 s. ADE: mean distance of the closest proposal to the human GT."]
     return "\n".join(lines)
 
@@ -538,7 +611,7 @@ def label_families(fig, bev_axes, families):
                  color=INK)
 
 
-def render_scene(path, scene, record, labels, families, titles, metric_cache, simulator, scorer):
+def render_scene(path, scene, record, labels, families, titles, metric_cache, simulator, scorer, contrast=None):
     mets = {label: vpb.model_metrics(record["models"][label]) for label in labels}
     details = {}
     for label in labels:
@@ -554,7 +627,7 @@ def render_scene(path, scene, record, labels, families, titles, metric_cache, si
     # Row 4 is empty: room for the infraction / progress notes under the sub-metric comparison.
     outer = GridSpec(7, n, figure=fig, height_ratios=[4.6, 12, 5.4, 5.6, 0.3, 4.8, 0.45], left=0.035, right=0.99,
                      top=0.952, bottom=0.02, hspace=0.42, wspace=0.2)
-    fig.text(0.035, 0.988, f"{record['split']} · {record['token']} · {group_title(record['group'], families)}",
+    fig.text(0.035, 0.988, f"{record['split']} · {record['token']} · {group_title(record['group'], contrast or families)}",
              fontsize=19, fontweight="semibold", color=INK, va="top")
     fig.text(0.035, 0.975, "epoch 24  ·  output = proposal the scorer ranks first, best = highest official PDMS of "
              f"the 64  ·  log {record['log_name']}", fontsize=12.5, color=INK_2, va="top")
@@ -654,7 +727,7 @@ def draw_overview(path, split, rows, labels, colors):
         vpb.style_axes(ax)
         ax.set_xticks(x)
         ax.set_xticklabels(names, fontsize=9.5, color=INK)
-    fig.suptitle(f"{split}: {scenes} random scenes (Action-DiT columns from the same noise per scene)   ·   "
+    fig.suptitle(f"{split}: {scenes} random scenes ({NOISE['overview']})   ·   "
                  "box = quartiles, whiskers = 1.5 IQR (outliers hidden), ◇ = mean", x=0.012, y=0.95, ha="left",
                  fontsize=13.5, color=INK)
     fig.savefig(path, dpi=100, facecolor=SURFACE, bbox_inches="tight")
@@ -665,8 +738,7 @@ def write_summary(path, pool_rows, labels, titles):
     lines = ["# DrivoR 与 Action-DiT：64 条候选的分布", "",
              "统计只用池里的随机场景（测试池另一半按评测 CSV 挑的失败场景不计入）。PDMS ×100；"
              "严重错选 = 输出 < 0.5 而 64 条里有 ≥ 0.9 的；spread 为 64 条轨迹 4 s 终点的标准差；"
-             "min ADE 为离人类轨迹最近的一条的平均位移误差。Action-DiT 每个场景用同一份初始噪声（与评测时不同），"
-             "DrivoR 是确定性的，重跑应与评测 CSV 一致。", ""]
+             "min ADE 为离人类轨迹最近的一条的平均位移误差。" + NOISE["summary"], ""]
     for split in SPLITS:
         rows = [row for row in pool_rows if row["split"] == split and row["random"]]
         if not rows:
@@ -697,6 +769,7 @@ def render_all(args, records, labels, meta, pool_rows):
     from navsim.agents.drivoR.proposal_analysis import compose_eval_config
 
     titles, families, colors = meta["titles"], meta["families"], meta["colors"]
+    contrast = meta.get("contrast", families)
     cfg = compose_eval_config()
     simulator, scorer = instantiate(cfg.simulator), instantiate(cfg.scorer)
     names = {}
@@ -723,7 +796,7 @@ def render_all(args, records, labels, meta, pool_rows):
                 metric_cache = pickle.load(stream)
             image = f"{split}/{name}.png"
             mets = render_scene(args.output_dir / image, scene_loader.get_scene_from_token(token), record, labels,
-                                families, titles, metric_cache, simulator, scorer)
+                                families, titles, metric_cache, simulator, scorer, contrast)
             for i, label in enumerate(labels):
                 summary_rows.append({
                     "split": split, "group": group, "token": token, "log_name": record["log_name"], "model": label,
@@ -732,7 +805,7 @@ def render_all(args, records, labels, meta, pool_rows):
                                                          "spearman")},
                     "human_pdms": float(record["human_row"][SCORE]), "eval_csv_pdms": float(record["eval_csv"][i]),
                     "num_multi_gt": len(record["multi_gt"]), "image": image})
-            caption = (f"[{split}] {group_title(group, families)} · {token} · output true PDMS "
+            caption = (f"[{split}] {group_title(group, contrast)} · {token} · output true PDMS "
                        + " / ".join(f"{mets[label]['selected_true']:.3f}" for label in labels)
                        + " · best of 64 " + " / ".join(f"{mets[label]['best_true']:.3f}" for label in labels)
                        + f" ({' / '.join(labels)})")
@@ -762,14 +835,18 @@ def main():
             "titles": {spec["label"]: f"{spec['label']} · navtest "
                        f"{100 * np.mean(list(vpb.read_eval_scores(spec['eval_dir']).values())):.2f}" for spec in specs},
             "families": [spec["family"] for spec in specs],
+            "contrast": [spec.get("contrast", spec["family"]) for spec in specs],
             "colors": [spec["color"] for spec in specs],
+            "noise": NOISE_SEEDED if all("seed" in spec for spec in specs) else NOISE,
             "models": {spec["label"]: {"checkpoint": str(spec["checkpoint"]), "eval_dir": str(spec["eval_dir"]),
-                                       "overrides": spec["overrides"]} for spec in specs},
+                                       "overrides": spec["overrides"], "config": str(spec.get("config", "")),
+                                       "seed": spec.get("seed")} for spec in specs},
         }
         records, pool_rows = compute_records(args, specs)
         args.output_dir.mkdir(parents=True, exist_ok=True)
         write_pool(args.output_dir / "pool.csv", pool_rows)
         (args.output_dir / "models.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    NOISE.update(meta.get("noise", {}))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / "run_config.json").write_text(json.dumps(
         {key: str(value) for key, value in vars(args).items()}, indent=2), encoding="utf-8")

@@ -1,0 +1,14 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - training_full_defaults
+  - override /agent: drivoR_method17
+  - override /train_test_split: navtrain
+  - _self_
+
+# run_training_full.py merges train_logs and val_logs before dataset creation.
+experiment_name: training_drivoR_method17_trainval
+full_training:
+  reference_experiment: Method17

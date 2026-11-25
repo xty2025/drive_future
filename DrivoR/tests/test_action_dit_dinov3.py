@@ -61,18 +61,20 @@ def encoder_factory(tmp_path, monkeypatch):
     path = tmp_path / 'model.safetensors'
     save_file(export_hf(reference), str(path))
     monkeypatch.setattr(encoder_module, 'build_official_dinov3', lambda name: tiny_model())
-    def make(*, width=48, height=32, cameras=1, queries=0, checkpointing=True):
+    def make(*, width=48, height=32, cameras=1, queries=0, checkpointing=True, use_lora=True,
+             visual_mode=None):
         cfg = OmegaConf.create(dict(model_name='dinov3_vits16', model_weights=str(path),
-                                    use_lora=True, lora_rank=4, use_grid_mask=False,
+                                    use_lora=use_lora, lora_rank=4 if use_lora else 0, use_grid_mask=False,
                                     gradient_checkpointing=checkpointing))
-        mode = 'drivor_queries' if queries else 'native_patches'
+        mode = visual_mode or ('drivor_queries' if queries else 'native_patches')
         return encoder_module.DinoV3ImageEncoder(cfg, [width, height], 8, cameras, queries, mode)
     return make, reference
 
 
-def test_modelscope_conversion_and_native_feature_forward_match_official(encoder_factory):
+@pytest.mark.parametrize('use_lora', [True, False])
+def test_modelscope_conversion_and_native_feature_forward_match_official(encoder_factory, use_lora):
     make, reference = encoder_factory
-    encoder = make().eval()
+    encoder = make(use_lora=use_lora).eval()
     images = torch.randn(2, 1, 3, 32, 48)
     with torch.no_grad():
         expected = encoder.neck(reference.forward_features(images[:, 0])['x_norm_patchtokens'])
@@ -90,6 +92,9 @@ def test_modelscope_conversion_and_native_feature_forward_match_official(encoder
                               F.linear(tokens, source['layer.0.attention.v_proj.weight'],
                                        source['layer.0.attention.v_proj.bias'])), dim=-1)
     torch.testing.assert_close(encoder.native_vit.blocks[0].attn.qkv(tokens), expected_qkv)
+    if not use_lora:
+        assert not any(isinstance(m, encoder_module.DinoV3LoRAQV) for m in encoder.modules())
+        assert all(not p.requires_grad for p in encoder.native_vit.parameters())
 
 
 def test_input_goes_directly_to_native_patch_embed_without_padding(encoder_factory):
@@ -136,11 +141,12 @@ def test_scene_queries_keep_native_prefixes_and_patch_rope(encoder_factory, came
             assert not parameter.requires_grad and parameter.grad is None, name
 
 
-@pytest.mark.parametrize('queries', [0, 16])
-def test_gradient_checkpointing_preserves_values_and_lora_gradients(encoder_factory, queries):
+@pytest.mark.parametrize('queries,visual_mode', [(0, 'native_patches'), (16, 'drivor_queries'),
+                                               (0, 'native_registers')])
+def test_gradient_checkpointing_preserves_values_and_lora_gradients(encoder_factory, queries, visual_mode):
     make, _ = encoder_factory
-    plain = make(queries=queries, checkpointing=False).train()
-    checked = make(queries=queries, checkpointing=True).train()
+    plain = make(queries=queries, visual_mode=visual_mode, checkpointing=False).train()
+    checked = make(queries=queries, visual_mode=visual_mode, checkpointing=True).train()
     checked.load_state_dict(plain.state_dict())
     images = torch.randn(1, 1, 3, 32, 48)
     out_plain, out_checked = plain(images), checked(images)

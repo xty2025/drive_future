@@ -6,6 +6,7 @@ defaults:
 config:
   future_register:
     target_kind: wan_vae
+    teacher_batch_size: 4  # Preserve the separate VAE encoder's existing memory policy.
     pooling_grid: [4, 4]
     vae:
       source_file: /cpfs29jb/data/zhaozc/project/FastWam_re/src/fastwam/models/wan22/wan_video_vae.py

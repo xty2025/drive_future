@@ -1,0 +1,12 @@
+defaults:
+  - drivoR_action_dit_dinov3_vitl_human_xl1_diverse8_l1_register_scorer
+  - _self_
+
+# Original pretrained A28 DiT; separate learned input PE, no Action/Register RoPE.
+config:
+  future_register:
+    token_order: action_first
+    attention_mode: register_reads_action
+    rope_mode: none
+    action_pe: learned
+

@@ -14,6 +14,7 @@
 # limitations under the License.
 
 import logging
+import json
 import os
 import pickle
 import traceback
@@ -28,6 +29,7 @@ import hydra
 import numpy as np
 import pandas as pd
 import pytorch_lightning as pl
+import torch
 import torch.distributed as dist
 from hydra.utils import instantiate
 from nuplan.planning.script.builders.logging_builder import build_logger
@@ -44,6 +46,7 @@ from navsim.planning.simulation.planner.pdm_planner.scoring.pdm_scorer import PD
 from navsim.planning.simulation.planner.pdm_planner.simulation.pdm_simulator import PDMSimulator
 from navsim.planning.training.agent_lightning_module import AgentLightningModule
 from navsim.planning.training.dataset import Dataset
+from navsim.planning.training.inference_seed import SEED_PROTOCOL
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +120,10 @@ def main(cfg: DictConfig) -> None:
     """
 
     build_logger(cfg)
+    prediction_seed = int(cfg.get('seed', 2))
+    pl.seed_everything(prediction_seed, workers=True)
+    logger.info('Evaluation seed=%s; protocol=%s; noise is keyed by scene token, not rank',
+                prediction_seed, SEED_PROTOCOL)
     timestamp = datetime.now().strftime("%Y.%m.%d.%H.%M.%S")
     dump_root = os.path.join(os.getenv('SUBSCORE_PATH'), "navsim1_pdm_scores", cfg.experiment_name)
     os.makedirs(dump_root, exist_ok=True)
@@ -143,10 +150,11 @@ def main(cfg: DictConfig) -> None:
         force_cache_computation=False,
         append_token_to_batch=True,
     )
-    dataloader = DataLoader(dataset, **cfg.dataloader.params, shuffle=False)
+    dataloader = DataLoader(dataset, **cfg.dataloader.params, shuffle=False,
+                            generator=torch.Generator().manual_seed(prediction_seed))
     trainer = pl.Trainer(**cfg.trainer.params)
     predictions = trainer.predict(
-        AgentLightningModule(agent=agent),
+        AgentLightningModule(agent=agent, prediction_seed=prediction_seed),
         dataloader,
         return_predictions=True
     )
@@ -165,6 +173,21 @@ def main(cfg: DictConfig) -> None:
     rank = dist.get_rank() if dist_ready() else 0
     if rank != 0:
         return None
+
+    output_path = Path(cfg.output_dir)
+    output_path.mkdir(parents=True, exist_ok=True)
+    (output_path / 'seed_protocol.json').write_text(json.dumps({
+        'protocol': SEED_PROTOCOL,
+        'base_seed': prediction_seed,
+        'scene_seed_rule': '(base_seed + int(scene_token, 16)) modulo 2**64',
+        'rank_independent': True,
+        'one_scene_per_forward': True,
+        'precision': str(cfg.trainer.params.precision),
+        'inference_attention_mode': str(cfg.agent.get('config', {}).get('action_dit', {}).get('inference_attention', 'default')),
+        'attention_precision': ('bfloat16' if cfg.agent.get('config', {}).get('action_dit', {}).get('inference_attention') == 'bf16'
+                                else str(cfg.trainer.params.precision)),
+        'checkpoint': str(cfg.agent.get('checkpoint_path', '')),
+    }, indent=2) + '\n')
 
     merged_predictions = {}
     for proc_prediction in all_predictions:

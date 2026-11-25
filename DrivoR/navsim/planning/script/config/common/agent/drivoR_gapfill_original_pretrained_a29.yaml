@@ -1,0 +1,11 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_a27
+  - _self_
+
+# Current A29: keep H + D8 trajectory loss; supervise only human future.
+config:
+  future_register:
+    supervision_scope: human_only
+    frames_root: null
+    rollouts_root: null
+    build_missing_cache: false

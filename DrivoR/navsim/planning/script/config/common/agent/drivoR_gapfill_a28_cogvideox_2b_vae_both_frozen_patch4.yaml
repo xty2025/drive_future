@@ -1,0 +1,50 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Full original CogVideoX-2B, 30 layers, fixed 3D sin-cos positions (not RoPE).
+# Current: VAE 84x144x16, lossless native patch2 -> 42x72=3024 prefix tokens.
+# Future: eight independent images -> 48x48x16 -> pool 2x2 per frame.
+# Visibility C/A/R: C->C, A->C+A, R->C+A+R; candidates remain independent.
+config:
+  image_backbone:
+    family: native_video_vae
+    model_name: cogvideox_2b_vae
+    model_weights: /cpfs29jb/data/zhaozc/weight/zai-org/CogVideoX-2b/vae/diffusion_pytorch_model.safetensors
+    use_lora: false
+    lora_rank: 0
+    finetune: false
+    gradient_checkpointing: false
+    vae:
+      family: cogvideox
+      checkpoint_path: /cpfs29jb/data/zhaozc/weight/zai-org/CogVideoX-2b
+  action_dit:
+    backend: cogvideox
+    hidden_dim: 1920
+    ffn_dim: 7680
+    num_layers: 30
+    num_heads: 30
+    attn_head_dim: 64
+    pretrained_format: cogvideox_native
+    pretrained_path: /cpfs29jb/data/zhaozc/weight/zai-org/CogVideoX-2b
+    native_model_path: /cpfs29jb/data/zhaozc/weight/zai-org/CogVideoX-2b
+    candidate_chunk: 4
+    gradient_checkpointing: true
+    forward_autocast_dtype: bf16
+    ema_after_lightning_step: true
+    # Native integer t~Uniform{0,...,999}, Gaussian noise, VP alpha schedule,
+    # v-prediction and the pretrained CogVideoXDDIMScheduler for inference.
+    train_shift: null
+    infer_shift: null
+    sigma_min: null
+  future_register:
+    generator_kind: native_video
+    target_kind: native_video_vae
+    teacher_mode: frozen
+    pooling_grid: [2, 2]
+    teacher_batch_size: 4
+    token_order: action_first
+    attention_mode: register_reads_action
+    vae:
+      family: cogvideox
+      checkpoint_path: /cpfs29jb/data/zhaozc/weight/zai-org/CogVideoX-2b

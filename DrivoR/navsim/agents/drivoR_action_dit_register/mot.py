@@ -30,15 +30,15 @@ def expert_attention_io(block, tokens, modulation, *, rope_offset=0):
     return (split(q), split(k), split(v)), (gate, shift_ff, scale_ff, gate_ff)
 
 
-def expert_post_block(block, tokens, mixed, context, gates):
+def expert_post_block(block, tokens, mixed, context, gates, scene_kv=None):
     gate, shift_ff, scale_ff, gate_ff = gates
     tokens = tokens + gate * block.self_attn.o(mixed)
-    tokens = tokens + block.cross_attn(block.norm3(tokens), context)
+    tokens = tokens + block.cross_attn(block.norm3(tokens), context, scene_kv)
     return tokens + gate_ff * block.ffn(block.norm2(tokens) * (1 + scale_ff) + shift_ff)
 
 
 def mot_block(video_block, action_block, video, action, video_context, action_context,
-              video_modulation, action_modulation, mask):
+              video_modulation, action_modulation, mask, video_kv=None, action_kv=None):
     # Keep A28's rotary positions: A starts at 0, R starts after the A tokens.
     # Packing experts as [R | A] does not change these position identities.
     video_qkv, video_gates = expert_attention_io(video_block, video, video_modulation,
@@ -50,8 +50,8 @@ def mot_block(video_block, action_block, video, action, video_context, action_co
     b, m = action.shape[:2]
     mixed = mixed.transpose(1, 2).reshape(b, m, video.shape[2] + action.shape[2], -1)
     r_part, a_part = mixed.split((video.shape[2], action.shape[2]), dim=2)
-    return (expert_post_block(video_block, video, r_part, video_context, video_gates),
-            expert_post_block(action_block, action, a_part, action_context, action_gates))
+    return (expert_post_block(video_block, video, r_part, video_context, video_gates, video_kv),
+            expert_post_block(action_block, action, a_part, action_context, action_gates, action_kv))
 
 
 class ActionRegisterMoT(nn.Module):
@@ -99,26 +99,45 @@ class ActionRegisterMoT(nn.Module):
         return self.mixtures['video'].head
 
     @staticmethod
-    def modulation(expert, timesteps, ego):
+    def modulation(expert, timesteps, ego, *, projected_ego=False):
         b, m = timesteps.shape
         time = expert.time_embedding(sinusoidal_embedding_1d(expert.freq_dim, timesteps.float().reshape(-1)))
-        condition = time.reshape(b, m, expert.hidden_dim) + expert.ego_projection(ego)[:, None]
+        ego = ego if projected_ego else expert.ego_projection(ego)
+        condition = time.reshape(b, m, expert.hidden_dim) + ego[:, None]
         return expert.time_projection(condition).reshape(b, m, 6, expert.hidden_dim)
 
-    def forward(self, noisy_action, noisy_registers, timesteps, scene, ego, *, clean_action=False):
+    @torch.no_grad()
+    def prepare_inference_context(self, scene, ego):
+        return {name: expert.prepare_inference_context(scene, ego)
+                for name, expert in self.mixtures.items()}
+
+    def forward(self, noisy_action, noisy_registers, timesteps, scene, ego, *, clean_action=False,
+                inference_context=None):
         video_expert, action_expert = self.mixtures['video'], self.mixtures['action']
         video = video_expert.action_encoder(noisy_registers)
         position = (self.future_time_embedding[:, None] + self.register_slot_embedding[None]).reshape(
             1, 1, self.register_tokens, video_expert.hidden_dim)
         video = video + position.to(video.dtype)
         action = action_expert.action_encoder(noisy_action)
-        video_context = video_expert.scene_projection(scene)
-        action_context = action_expert.scene_projection(scene)
-        video_mod = self.modulation(video_expert, timesteps, ego)
-        action_mod = self.modulation(action_expert, torch.zeros_like(timesteps) if clean_action else timesteps, ego)
-        for video_block, action_block in zip(video_expert.blocks, action_expert.blocks):
+        action_time = torch.zeros_like(timesteps) if clean_action else timesteps
+        if inference_context is None:
+            video_context = video_expert.scene_projection(scene)
+            action_context = action_expert.scene_projection(scene)
+            video_mod = self.modulation(video_expert, timesteps, ego)
+            action_mod = self.modulation(action_expert, action_time, ego)
+            video_kv = action_kv = (None,) * len(video_expert.blocks)
+        else:
+            if torch.is_grad_enabled():
+                raise ValueError('The visual K/V cache is for no-grad inference only')
+            video_context, video_ego, video_kv = inference_context['video']
+            action_context, action_ego, action_kv = inference_context['action']
+            if len(video_kv) != len(video_expert.blocks) or len(action_kv) != len(action_expert.blocks):
+                raise ValueError('Visual K/V cache depth does not match this MoT')
+            video_mod = self.modulation(video_expert, timesteps, video_ego, projected_ego=True)
+            action_mod = self.modulation(action_expert, action_time, action_ego, projected_ego=True)
+        for video_block, action_block, vk, ak in zip(video_expert.blocks, action_expert.blocks, video_kv, action_kv):
             args = (video_block, action_block, video, action, video_context, action_context,
-                    video_mod, action_mod, self.attention_mask)
+                    video_mod, action_mod, self.attention_mask, vk, ak)
             if self.use_gradient_checkpointing and self.training and torch.is_grad_enabled():
                 video, action = checkpoint(mot_block, *args, use_reentrant=False)
             else:

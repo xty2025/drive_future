@@ -52,7 +52,8 @@ config:
     loss_type: l1
     loss_weight: 1.0
     ema_decay: 0.999
-    teacher_batch_size: 4
+    teacher_batch_size: 32
+    human_image_cache_root: ${oc.env:DRIVOR_HUMAN_FUTURE_CACHE_DIR,auto}
     init_checkpoint: null
     scorer:
       enabled: false

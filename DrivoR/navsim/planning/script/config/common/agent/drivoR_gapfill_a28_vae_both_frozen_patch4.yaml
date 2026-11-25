@@ -1,0 +1,18 @@
+defaults:
+  - drivoR_gapfill_a28_vae_patch4
+  - _self_
+
+# Same A28/frozen-future-VAE recipe; replace only the current visual encoder.
+# Read all 42x72 native current latent patches; future keeps 2x2 pooling/frame.
+config:
+  image_backbone:
+    family: wan_vae
+    model_name: wan22_vae
+    model_weights: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.2-TI2V-5B/Wan2.2_VAE.pth
+    use_lora: false
+    lora_rank: 0
+    finetune: false
+    gradient_checkpointing: false
+    vae:
+      source_file: /cpfs29jb/data/zhaozc/project/FastWam_re/src/fastwam/models/wan22/wan_video_vae.py
+      checkpoint_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.2-TI2V-5B

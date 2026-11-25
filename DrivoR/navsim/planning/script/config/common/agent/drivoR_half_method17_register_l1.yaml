@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# Isolated loss ablation: all original H+D8 future targets, matching and noise
+# anchors remain Method17's. Regress clean predicted registers with direct L1.
+config:
+  future_register:
+    loss_type: x_l1

@@ -13,6 +13,7 @@ from .model import DrivoRActionRegisterModel
 from .losses import matched_register_loss
 from .diverse_losses import physical_gt_matches, paired_future_targets, future_supervision_scope, grouped_anchor_indices
 from .diverse_targets import DiverseFutureRegisterTargetBuilder
+from .future_time_grid import select_future_inputs
 
 
 class DrivoRActionDiverseRegisterModel(DrivoRActionRegisterModel):
@@ -21,7 +22,7 @@ class DrivoRActionDiverseRegisterModel(DrivoRActionRegisterModel):
         if (multi_gt_enabled(config) or config.long_trajectory_additional_poses > 0
                 or not options.enabled or options.source != 'diverse8' or options.loss_type != 'l1'
                 or config.future_register.stage != 'joint'):
-            raise ValueError('Use human + 0.5 diverse8 L1, joint future registers, without old M4/long GT')
+            raise ValueError('Use human + weighted diverse8 L1, joint future registers, without old M4/long GT')
         if config.future_register.human_loss_type not in ('velocity', 'l1'):
             raise ValueError('human_loss_type must be velocity or l1')
         self.register_supervision_scope = future_supervision_scope(config.future_register)
@@ -32,10 +33,14 @@ class DrivoRActionDiverseRegisterModel(DrivoRActionRegisterModel):
             raise ValueError('Grouped noisy inputs require the paired human and D8 future targets')
 
     def forward_train(self, features, targets):
+        targets = select_future_inputs(targets, self.future_frame_indices)
         scene, ego = self.encode_scene(features)
         teacher, future_valid = paired_future_targets(self.ema_teacher, targets, self.register_supervision_scope)
         human = normalize_trajectory(targets['trajectory'].detach().float())
-        times = self.schedule.sample_timesteps(len(scene), self.proposal_num, scene.device)
+        action_query = getattr(self.action_dit, 'action_mode', 'flow') == 'query'
+        register_query = getattr(self.action_dit, 'register_mode', 'flow') == 'query'
+        times = (scene.new_zeros(len(scene), self.proposal_num) if action_query and register_query
+                 else self.schedule.sample_timesteps(len(scene), self.proposal_num, scene.device))
         if self.input_gt_assignment == 'balanced_human_diverse':
             assignment = grouped_anchor_indices(targets['pseudo_expert_mask'], self.proposal_num)
             safe_gt = targets['pseudo_experts'].detach().float().masked_fill(
@@ -47,9 +52,12 @@ class DrivoRActionDiverseRegisterModel(DrivoRActionRegisterModel):
         else:
             action_anchor = human[:, None].expand(-1, self.proposal_num, -1, -1)
             register_anchor = teacher[:, 0].flatten(1, 2)[:, None].expand(-1, self.proposal_num, -1, -1)
-        action_input = self.schedule.add_noise(action_anchor, torch.randn_like(action_anchor), times)
-        sigma = self.schedule.sigma(times)[..., None, None]
-        register_input = (1 - sigma) * register_anchor + sigma * torch.randn_like(register_anchor)
+        action_input = (None if action_query else
+                        self.schedule.add_noise(action_anchor, torch.randn_like(action_anchor), times))
+        if register_query:
+            register_input = None
+        else:
+            register_input = self.schedule.add_noise(register_anchor, torch.randn_like(register_anchor), times)
         action_x, registers = self.action_dit(action_input, register_input, times, scene, ego)
         registers = registers.reshape(len(scene), self.proposal_num, self.register_frames,
                                        self.registers_per_frame, self.register_dim)
@@ -77,7 +85,7 @@ class DrivoRActionDiverseRegisterModel(DrivoRActionRegisterModel):
             diverse_gt_missing_fraction=targets['diverse_gt_missing'].float().mean(),
             future_register_gt_count=future_valid.any(-1).sum(-1).float().mean(),
             future_register_frame_fraction=future_valid.float().mean(),
-            flow_time_mean=times.detach().mean(), ema_updates=self.ema_teacher.updates.detach().float().clone())
+            flow_time_mean=times.detach().float().mean(), ema_updates=self.ema_teacher.updates.detach().float().clone())
         return output
 
 

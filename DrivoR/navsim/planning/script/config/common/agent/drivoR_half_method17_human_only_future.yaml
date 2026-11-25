@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# Keep H + 0.5 D8 trajectory L1; only human future RGB is loaded/supervised.
+config:
+  future_register:
+    supervision_scope: human_only

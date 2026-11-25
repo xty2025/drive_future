@@ -1,0 +1,5 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_a27
+  - _self_
+
+# Independent A27 rerun: keep H+D8 future prediction/loss, scorer never reads R.

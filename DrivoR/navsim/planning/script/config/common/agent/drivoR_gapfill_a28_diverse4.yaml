@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Nested D2/D4/D8 subsets, preserving sparse slot IDs and their future videos.
+config:
+  pseudo_expert:
+    supervision_top_k: 4

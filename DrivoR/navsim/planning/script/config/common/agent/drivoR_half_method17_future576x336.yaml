@@ -1,0 +1,10 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# Resolution-only ablation: keep the four native EMA DINOv3 registers per frame.
+# Current input stays 1152x672; future input is half-width/half-height, patch16 aligned.
+config:
+  future_register:
+    image_size: [576, 336]
+    frames_root: ${oc.env:DRIVOR_DIVERSE8_FRAMES_ROOT,${oc.env:NAVSIM_EXP_ROOT}/world4scorer_data/frames_diverse8_576x336}

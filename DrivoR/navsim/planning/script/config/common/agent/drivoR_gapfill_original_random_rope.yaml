@@ -1,0 +1,10 @@
+defaults:
+  - drivoR_navtrain_random_pe_register
+  - _self_
+
+# Original-width random DiT with the original continuous Action/Register RoPE.
+# Preserve the accelerated A31 recipe, human+D8 supervision and native EMA targets.
+config:
+  future_register:
+    rope_mode: continuous
+    action_pe: none

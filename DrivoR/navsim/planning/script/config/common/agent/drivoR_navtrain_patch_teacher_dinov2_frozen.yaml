@@ -1,0 +1,15 @@
+defaults:
+  - drivoR_navtrain_random_pe_dino_patch4
+  - _self_
+
+config:
+  future_register:
+    target_kind: dinov2_patches
+    teacher_mode: frozen
+    image_size: [384, 384]
+    pooling_grid: [2, 2]
+    teacher_batch_size: 32
+    teacher_backbone:
+      family: dinov2
+      model_name: vit_large_patch14_reg4_dinov2
+      model_weights: ${oc.env:DRIVOR_DINOV2_VITL_WEIGHTS,/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/weights/dinov2/vitl14_reg4/dinov2_vitl14_reg4_pretrain.pth}

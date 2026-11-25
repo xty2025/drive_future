@@ -1,0 +1,10 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# A28 Register flow generation; learned Action queries use unchanged H+0.5D8 L1.
+config:
+  future_register:
+    alignment:
+      action: query
+      register: flow

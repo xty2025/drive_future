@@ -37,5 +37,5 @@ PY
     DRIVOR_EXPERIMENT="${DRIVOR_EVAL_EXPERIMENT:-eval_navtest_drivor_pseudo_expert}" \
     NPROC_PER_NODE="${DRIVOR_EVAL_GPUS:-${NPROC_PER_NODE:-${GPU_NUM:-8}}}" \
     bash "${DRIVOR_PE_ROOT}/scripts/evaluation/run_drivor_pseudo_expert_evaluation.sh" \
-        "${DRIVOR_PE_LAST_CKPT}"
+        "${DRIVOR_PE_LAST_CKPT}" seed=2
 fi

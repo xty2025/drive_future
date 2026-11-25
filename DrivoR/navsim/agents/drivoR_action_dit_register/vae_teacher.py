@@ -1,4 +1,4 @@
-"""Frozen Wan2.2 VAE targets: independent future frames, spatial pooling."""
+"""Frozen Wan VAE targets: independent future frames, spatial pooling."""
 
 import importlib.util
 from pathlib import Path
@@ -11,14 +11,20 @@ from torch.nn import functional as F
 def load_wan_vae(options):
     # Reuse the supplied implementation directly, without its pipeline loader,
     # video DiT, text encoder, model registry, network access or file hashing.
+    version = options.get('version', 'wan22')
+    variants = {'wan21': ('WanVideoVAE', 'Wan2.1_VAE.pth'),
+                'wan22': ('WanVideoVAE38', 'Wan2.2_VAE.pth')}
+    if version not in variants:
+        raise ValueError(f'Unsupported Wan VAE version: {version}')
+    model_class, checkpoint_name = variants[version]
     source = Path(options.source_file)
-    spec = importlib.util.spec_from_file_location('_drivor_wan22_vae', source)
+    spec = importlib.util.spec_from_file_location('_drivor_' + version + '_vae', source)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    model = module.WanVideoVAE38()
+    model = getattr(module, model_class)()
     path = Path(options.checkpoint_path)
     if path.is_dir():
-        path = path / 'Wan2.2_VAE.pth'
+        path = path / checkpoint_name
     state = torch.load(path, map_location='cpu', weights_only=True, mmap=True)
     state = state.get('model_state', state)
     if all(key.startswith('model.') for key in state):
@@ -49,7 +55,7 @@ class WanVaeTargets(nn.Module):
 
     @torch.no_grad()
     def forward(self, pixels, valid):
-        """[B,K,8,3,H,W] -> [B,K,8,16,48], in native normalized latent units.
+        """[B,K,8,3,H,W] -> [B,K,8,register_count,z_dim], in native latent units.
 
         Future frames become independent length-one videos in the batch. The
         VAE therefore never compresses the eight supervised time positions.

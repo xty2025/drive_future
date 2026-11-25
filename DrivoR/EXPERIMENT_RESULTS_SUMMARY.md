@@ -1,5 +1,7 @@
 # DrivoR/exp/ke 实验配置与 navtest 结果总表
 
+**历史参考文件：本页保留2026-10-24未统一测试种子/精度的旧结果，不参与现行排名和结论。** 固定逐场景seed2/FP32及11月6日新结果以[主实验总结](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/exp/ke/EXPERIMENT_RESULTS_SUMMARY.md)和[按数据量重新整理的比较](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/EXPERIMENT_REVIEW_BY_DATA_SCALE_20261102.md)为准；新六组A28教师的正式分数已写入这两个现有文档。
+
 统计时间：**2026-10-24 11:55（北京时间）**。本次依据已保存的训练配置、被测 checkpoint 和测试 CSV 汇总，未完成实验的进度来自本地训练日志。
 
 共 **51 份已完成的 navtest 结果**：Action-DiT 28 份、DrivoR 原始解码器系列 13 份、普通 Transformer 10 份，主表各行均已有完整测试结果。分阶段 register 的 Stage1 归入对应 Stage2 实验，不作为独立规划测试结果。

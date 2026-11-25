@@ -51,7 +51,7 @@ PY
     DRIVOR_EXPERIMENT="${DRIVOR_EVAL_EXPERIMENT:-eval_navtest_query_dinov3_vitl_${DRIVOR_QUERY_GT_VARIANT}}" \
     NPROC_PER_NODE="${DRIVOR_EVAL_GPUS:-${NPROC_PER_NODE:-${GPU_NUM:-8}}}" \
     bash "${DRIVOR_QUERY_GT_ROOT}/scripts/evaluation/run_drivor_query_gt_evaluation.sh" \
-        "${DRIVOR_QUERY_GT_VARIANT}" "${DRIVOR_QUERY_GT_CHECKPOINT}" "${DRIVOR_QUERY_GT_EVAL_ARGS[@]}"
+        "${DRIVOR_QUERY_GT_VARIANT}" "${DRIVOR_QUERY_GT_CHECKPOINT}" "${DRIVOR_QUERY_GT_EVAL_ARGS[@]}" seed=2
 fi
 
 # DLC_HALF_CHAIN_dlc_deployment_20261024_231341: append only; exact predecessor RunIDs.

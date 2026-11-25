@@ -1,0 +1,28 @@
+defaults:
+  - drivoR_gapfill_wan21_1p3b
+  - _self_
+
+# A28 with native Wan2.1-T2V-1.3B DiT and both official Wan2.1 VAEs frozen.
+# Current 672x1152 -> complete 84x144 grid, 12096 tokens, 16 latent channels.
+# Future: eight independent 384x384 frames -> 2x2 pooled tokens per frame.
+config:
+  image_backbone:
+    family: wan_vae
+    model_name: wan21_vae
+    model_weights: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.1-T2V-1.3B/Wan2.1_VAE.pth
+    use_lora: false
+    lora_rank: 0
+    finetune: false
+    gradient_checkpointing: false
+    vae:
+      version: wan21
+      source_file: /cpfs29jb/data/zhaozc/project/FastWam_re/src/fastwam/models/wan22/wan_video_vae.py
+      checkpoint_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.1-T2V-1.3B
+  future_register:
+    target_kind: wan_vae
+    teacher_mode: frozen
+    pooling_grid: [2, 2]
+    vae:
+      version: wan21
+      source_file: /cpfs29jb/data/zhaozc/project/FastWam_re/src/fastwam/models/wan22/wan_video_vae.py
+      checkpoint_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.1-T2V-1.3B

@@ -54,7 +54,7 @@ PY
     bash "${DRIVOR_QUERY_ROOT}/scripts/evaluation/run_drivor_query_register_evaluation.sh" \
         "${DRIVOR_QUERY_CHECKPOINT}" \
         "agent=drivoR_query_register_dinov3_vitl_${DRIVOR_QUERY_VARIANT}" \
-        "${DRIVOR_QUERY_EVAL_ARGS[@]}"
+        "${DRIVOR_QUERY_EVAL_ARGS[@]}" seed=2
 fi
 
 # DLC_QUERY_GT_CHAIN_chain_query_gt_20261021_164710: append only, exact predecessor RunIDs.

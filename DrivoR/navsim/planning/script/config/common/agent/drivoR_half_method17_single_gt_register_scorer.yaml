@@ -1,0 +1,20 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+_target_: navsim.agents.drivoR_action_dit_register.agent.DrivoRActionRegisterAgent
+
+# Human physical X L1 and the same winner's real future registers.
+config:
+  long_trajectory_additional_poses: 0
+  multi_gt:
+    enabled: false
+    max_gt: 1
+  pseudo_expert:
+    enabled: false
+  future_register:
+    enabled: true
+    human_loss_type: l1
+    supervision_scope: human_only
+    scorer:
+      enabled: true

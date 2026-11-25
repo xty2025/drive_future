@@ -40,7 +40,17 @@ class DrivoRActionDiTModel(nn.Module):
         self.proposal_num = config.proposal_num
         self.visual_feature_mode = config.get("visual_feature_mode", "native_patches")
         image_family = config.image_backbone.get("family", "dinov2")
-        if image_family == "dinov3":
+        if image_family == "native_video_vae":
+            from navsim.agents.drivoR_action_dit_register.native_video_vae import NativeVideoVaeImageEncoder
+            self.image_backbone = NativeVideoVaeImageEncoder(
+                config.image_backbone, config.image_size, config.tf_d_model,
+                self.num_cams, config.num_scene_tokens, self.visual_feature_mode)
+        elif image_family == "wan_vae":
+            from .vae_image_encoder import WanVaeImageEncoder
+            self.image_backbone = WanVaeImageEncoder(
+                config.image_backbone, config.image_size, config.tf_d_model,
+                self.num_cams, config.num_scene_tokens, self.visual_feature_mode)
+        elif image_family == "dinov3":
             self.image_backbone = DinoV3ImageEncoder(
                 config.image_backbone, config.image_size, config.tf_d_model,
                 self.num_cams, config.num_scene_tokens, self.visual_feature_mode)
@@ -50,6 +60,11 @@ class DrivoRActionDiTModel(nn.Module):
                 self.num_cams, config.num_scene_tokens, self.visual_feature_mode)
         elif image_family == "vjepa2_1":
             self.image_backbone = VJepa21ImageEncoder(
+                config.image_backbone, config.image_size, config.tf_d_model,
+                self.num_cams, config.num_scene_tokens, self.visual_feature_mode)
+        elif image_family in ("sam1", "sam3"):
+            from .sam_image_encoder import SamImageEncoder
+            self.image_backbone = SamImageEncoder(
                 config.image_backbone, config.image_size, config.tf_d_model,
                 self.num_cams, config.num_scene_tokens, self.visual_feature_mode)
         elif image_family != "dinov2":
@@ -64,21 +79,32 @@ class DrivoRActionDiTModel(nn.Module):
         else:
             raise ValueError(f"Unknown visual_feature_mode: {self.visual_feature_mode}")
         self.hist_encoding = nn.Linear(11, config.tf_d_model)
-        self.action_dit = ActionDiT(
-            hidden_dim=action.hidden_dim, action_dim=3, ffn_dim=action.ffn_dim,
-            freq_dim=action.freq_dim, num_heads=action.num_heads,
-            attn_head_dim=action.attn_head_dim, num_layers=action.num_layers, eps=action.eps,
-            use_gradient_checkpointing=action.gradient_checkpointing, context_dim=config.tf_d_model)
-        if action.pretrained_path:
-            if action.get('pretrained_format', 'fastwam') in ('wan22_native', 'wan21_native'):
-                self.action_dit.load_wan_pretrained(action.pretrained_path,
-                    checkpoint_format=action.pretrained_format)
-            else:
-                self.action_dit.load_pretrained(action.pretrained_path)
-        self.schedule = ContinuousFlowSchedule(
-            num_train_timesteps=action.num_train_timesteps, train_shift=action.train_shift,
-            infer_shift=action.infer_shift, sigma_min=action.sigma_min)
+        if action.get('backend', 'wan') in ('ltx', 'cogvideox'):
+            from navsim.agents.drivoR_action_dit_register.native_video_dit import NativeVideoActionRegisterDiT
+            if image_family != 'native_video_vae' or config.image_backbone.vae.family != action.backend:
+                raise ValueError('Native video DiT requires its own frozen VAE on both ends')
+            self.action_dit = NativeVideoActionRegisterDiT(action, config.tf_d_model, self.poses_num,
+                self.image_backbone.grid, config.future_register.image_size, self.num_cams)
+            self.schedule = self.action_dit.schedule
+        else:
+            self.action_dit = ActionDiT(
+                hidden_dim=action.hidden_dim, action_dim=3, ffn_dim=action.ffn_dim,
+                freq_dim=action.freq_dim, num_heads=action.num_heads,
+                attn_head_dim=action.attn_head_dim, num_layers=action.num_layers, eps=action.eps,
+                use_gradient_checkpointing=action.gradient_checkpointing, context_dim=config.tf_d_model,
+                rope_mode=action.get('rope_mode', 'continuous'), action_pe=action.get('action_pe', 'none'),
+                action_tokens=self.poses_num, inference_attention=action.get('inference_attention', 'default'))
+            if action.pretrained_path:
+                if action.get('pretrained_format', 'fastwam') in ('wan22_native', 'wan21_native'):
+                    self.action_dit.load_wan_pretrained(action.pretrained_path,
+                        checkpoint_format=action.pretrained_format)
+                else:
+                    self.action_dit.load_pretrained(action.pretrained_path)
+            self.schedule = ContinuousFlowSchedule(
+                num_train_timesteps=action.num_train_timesteps, train_shift=action.train_shift,
+                infer_shift=action.infer_shift, sigma_min=action.sigma_min)
         self.num_inference_steps = int(action.num_inference_steps)
+        self.inference_kv_cache = bool(action.get('inference_kv_cache', True))
         self.flow_reduction = str(action.loss_reduction)
 
         # Same network classes, shapes, dropout and six heads as original DrivoR.
@@ -103,10 +129,14 @@ class DrivoRActionDiTModel(nn.Module):
             noise = torch.randn(b, self.proposal_num, self.poses_num, 3,
                                  device=scene.device, dtype=torch.float32)
         current = noise.float()
+        prepare = getattr(self.action_dit, 'prepare_inference_context', None)
+        context = (prepare(scene, ego) if not torch.is_grad_enabled()
+                   and getattr(self, 'inference_kv_cache', True) and prepare else None)
+        extra = {'inference_context': context} if context is not None else {}
         timesteps, deltas = self.schedule.inference_schedule(self.num_inference_steps, scene.device)
         for index, (timestep, delta) in enumerate(zip(timesteps, deltas)):
             times = timestep.expand(b, self.proposal_num)
-            pred_x = self.action_dit(current, times, scene, ego).float()
+            pred_x = self.action_dit(current, times, scene, ego, **extra).float()
             if index == self.num_inference_steps - 1:
                 # The last Euler step has delta=-sigma, so its exact result is
                 # pred_x. Do not use the TRAINING loss floor in this integrator.

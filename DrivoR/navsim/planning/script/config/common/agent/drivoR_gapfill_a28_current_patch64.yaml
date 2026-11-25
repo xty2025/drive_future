@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Only pool the current normalized native DINOv3 patches; future EMA 4R/frame stays unchanged.
+config:
+  visual_feature_mode: native_patches
+  image_backbone:
+    current_patch_pool_grid: [8, 8]

@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Change only the future branch: +1,+2,+3,+4s, native 4R/frame (16R).
+# Actions always remain +0.5,+1,...,+4s, eight poses.
+config:
+  future_register:
+    frame_indices: [1, 3, 5, 7]

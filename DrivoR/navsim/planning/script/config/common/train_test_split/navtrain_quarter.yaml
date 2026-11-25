@@ -1,0 +1,6 @@
+# Half of the existing half-training set, with every validation scene retained.
+# Both official train/val log lists remain unchanged.
+defaults:
+  - scene_filter: navtrain_quarter
+
+data_split: trainval

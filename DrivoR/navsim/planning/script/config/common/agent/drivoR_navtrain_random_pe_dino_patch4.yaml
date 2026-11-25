@@ -1,0 +1,10 @@
+defaults:
+  - drivoR_navtrain_random_pe_register
+  - _self_
+
+# Experiment 2: replace each frame's four native DINO registers with a
+# spatially pooled 2x2 patch grid; retain eight frames and the 1024-D target.
+config:
+  future_register:
+    target_kind: dinov3_patches
+    pooling_grid: [2, 2]

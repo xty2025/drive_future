@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_action_dit_dinov3_vitl_human_xl1_diverse8_l1_register_scorer
+  - _self_
+
+# Independent A28 ablation: [A8,R32] stays in the same order.
+# Action uses 0..7; Register restarts at 0 and uses 0..31.
+config:
+  future_register:
+    rope_mode: separate

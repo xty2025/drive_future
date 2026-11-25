@@ -1,0 +1,13 @@
+defaults:
+  - drivoR_gapfill_a28_dinov2_ema
+  - _self_
+
+# Current DINOv2 retains its native CLS/registers in attention. Future targets
+# use only normalized native patches, pooled spatially to four tokens per frame.
+config:
+  future_register:
+    target_kind: dinov2_patches
+    teacher_mode: ema
+    image_size: [384, 384]
+    pooling_grid: [2, 2]
+    teacher_batch_size: 32

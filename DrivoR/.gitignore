@@ -4,6 +4,7 @@ __pycache__
 logs
 Bench2Drive/leaderboard/data
 /exp/
+/outputs/
 /pad_workspace/
 /dataset/
 /Bench2DriveZoo/data/

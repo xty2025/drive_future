@@ -2,7 +2,9 @@
 
 from io import BytesIO
 import json
+import os
 from pathlib import Path
+import tempfile
 import zipfile
 
 import numpy as np
@@ -14,19 +16,59 @@ from navsim.common.oss_image import load_camera_image
 from navsim.planning.training.abstract_feature_target_builder import AbstractTargetBuilder
 
 
-def _human_future_targets(scene, sensor_blobs_path, image_size):
+def human_rgb_cache_root(future, sensor_blobs_path, image_size):
+    root = future.get('human_image_cache_root')
+    if not root:
+        return None
+    if root == 'auto':
+        root = Path(__file__).resolve().parents[3] / 'exp/human_future_rgb_cache'
+    width, height = image_size
+    # Namespace by source dataset and resize geometry, without hashing files.
+    source = str(Path(sensor_blobs_path).resolve()).lstrip('/')
+    return Path(root) / 'rgb_uint8_v1' / f'{width}x{height}' / source
+
+
+def _write_human_rgb(path, pixels):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name+'.', suffix='.tmp', delete=False) as handle:
+            temporary = Path(handle.name)
+            np.save(handle, pixels, allow_pickle=False)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _human_future_targets(scene, sensor_blobs_path, image_size, cache_root=None):
     token = scene.scene_metadata.initial_token
     current = scene.scene_metadata.num_history_frames-1
     images = []
     for time in range(1,9):
         camera = scene.frames[current+time].cameras.cam_f0
+        cached = None
+        if cache_root is not None and camera.image_path is not None:
+            relative = Path(str(camera.image_path).lstrip('/'))
+            if '..' in relative.parts:
+                raise ValueError('Human image cache paths must stay within the dataset namespace')
+            cached = Path(cache_root) / (str(relative) + '.npy')
+            if cached.is_file():
+                resized = np.load(cached, allow_pickle=False)
+                if resized.dtype != np.uint8 or resized.shape != (3, image_size[1], image_size[0]):
+                    raise ValueError(f'Wrong human RGB cache shape/dtype: {cached}')
+                images.append(resized)
+                continue
         pixels = camera.image
         if pixels is None:
             if camera.image_path is None:
                 raise ValueError(f'Missing original human future image path for {token} at +{time*.5}s')
             pixels = load_camera_image(sensor_blobs_path,camera.image_path)
         image = Image.fromarray(pixels).resize(image_size,Image.Resampling.BICUBIC)
-        images.append(np.asarray(image,dtype=np.uint8).transpose(2,0,1))
+        resized = np.asarray(image,dtype=np.uint8).transpose(2,0,1)
+        if cached is not None:
+            _write_human_rgb(cached, resized)
+        images.append(resized)
     return {'human_future_register_images':torch.from_numpy(np.stack(images)),
             'human_future_register_valid':torch.ones(8,dtype=torch.bool)}
 
@@ -37,13 +79,14 @@ class HumanFutureRegisterTargetBuilder(AbstractTargetBuilder):
     def __init__(self, future):
         self.image_size = tuple(int(value) for value in future.image_size)
         self.sensor_blobs_path = Path(future.get('sensor_blobs_path','.'))
+        self.human_cache_root = human_rgb_cache_root(future, self.sensor_blobs_path, self.image_size)
 
     def get_unique_name(self):
         w,h = self.image_size
         return f'drivor_human_future_register_rgb_v1_{w}x{h}'
 
     def compute_targets(self, scene):
-        return _human_future_targets(scene,self.sensor_blobs_path,self.image_size)
+        return _human_future_targets(scene,self.sensor_blobs_path,self.image_size,self.human_cache_root)
 
 
 class FutureRegisterTargetBuilder(MultiTrajectoryTargetBuilder):
@@ -52,6 +95,7 @@ class FutureRegisterTargetBuilder(MultiTrajectoryTargetBuilder):
         self.frames_root = Path(future.frames_root)
         self.image_size = tuple(int(value) for value in future.image_size)
         self.sensor_blobs_path = Path(future.get('sensor_blobs_path','.'))
+        self.human_cache_root = human_rgb_cache_root(future, self.sensor_blobs_path, self.image_size)
         self.missing_frames = str(future.get("missing_frames", "ignore"))
         if not self.frames_root.is_dir():
             raise FileNotFoundError(f"Cosmos future-frame cache missing: {self.frames_root}")
@@ -65,7 +109,7 @@ class FutureRegisterTargetBuilder(MultiTrajectoryTargetBuilder):
     def compute_targets(self, scene):
         token = scene.scene_metadata.initial_token
         result = self.load(token,scene.get_future_trajectory(num_trajectory_frames=8).poses)
-        result.update(_human_future_targets(scene,self.sensor_blobs_path,self.image_size))
+        result.update(_human_future_targets(scene,self.sensor_blobs_path,self.image_size,self.human_cache_root))
         return result
 
     def load(self, token, fallback):

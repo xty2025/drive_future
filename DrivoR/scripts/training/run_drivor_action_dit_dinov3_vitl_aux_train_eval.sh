@@ -62,7 +62,7 @@ PY
         "agent.config.visual_feature_mode=${DRIVOR_AUX_VISUAL_MODE}" \
         "agent.config.num_scene_tokens=${DRIVOR_SCENE_QUERIES}" \
         "trainer.params.precision=${DRIVOR_EVAL_PRECISION}" \
-        dataloader.params.batch_size=1
+        dataloader.params.batch_size=1 seed=2
 fi
 
 # DLC_POST_RUN_RETENTION_20261020: opt-in only for the four verified running jobs.

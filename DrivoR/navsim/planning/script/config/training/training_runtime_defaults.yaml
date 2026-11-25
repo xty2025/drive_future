@@ -26,6 +26,8 @@ runtime:
   log_local_steps: true
   console_log_interval: 25
   validation_fp32: true  # Validate the planner in FP32 even with BF16 mixed training.
+  deepspeed_grad_count_cache: true  # ZeRO-1/2: reuse the parameter count within each backward graph.
+  dit_gradient_checkpointing: null  # null: model settings; false: less recomputation, more VRAM; applies to all experts.
   performance_diagnostics:
     enabled: false
     output_dir: ${output_dir}/performance

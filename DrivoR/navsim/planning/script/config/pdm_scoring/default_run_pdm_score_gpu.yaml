@@ -17,3 +17,6 @@ defaults:
   - override train_test_split: navtest
 
 metric_cache_path: ${oc.env:NAVSIM_EXP_ROOT}/metric_cache # path to metric cache
+
+# Standalone navtest uses scene-keyed noise, independent of rank/order/batching.
+seed: 2

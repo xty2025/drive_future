@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Open Action->Register visibility as well as the existing Register->Action path.
+config:
+  future_register:
+    attention_mode: bidirectional

@@ -1,0 +1,24 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# A28: H + 0.5 D32 trajectory L1, H + D32 paired future denoising.
+# Preserve global slots: 0..7 reuse old D8 videos, 8..31 use new D32-source videos.
+config:
+  pseudo_expert:
+    path: /cpfs29jb/data/zhaozc/project/Cosmos3forMultiGT/runtime/multigt_raw64/outputs/navtrain_diverse8_k32_pool_dense_0p1s_f64
+    top_k: 32
+    supervision_top_k: 32
+    missing_policy: error
+  future_register:
+    frames_root: /cpfs29jb/data/zhaozc/project/drive_future/DrivoR/exp/world4scorer_data/frames_diverse32_mixed_v2
+    rollouts_root: /cpfs29jb/data/zhaozc/project/Cosmos3forMultiGT/runtime/rollouts/navtrain_diverse8_full_allcosmos_cuda_v1_gpu256
+    rollout_sources:
+      - slot_start: 0
+        slot_end: 8
+        gt_root: /cpfs29jb/data/zhaozc/project/Cosmos3forMultiGT/runtime/multigt_raw64/outputs/navtrain_diverse8_dense_0p1s_f64
+        rollouts_root: /cpfs29jb/data/zhaozc/project/Cosmos3forMultiGT/runtime/rollouts/navtrain_diverse8_full_allcosmos_cuda_v1_gpu256
+      - slot_start: 8
+        slot_end: 32
+        gt_root: /cpfs29jb/data/zhaozc/project/Cosmos3forMultiGT/runtime/multigt_raw64/outputs/navtrain_diverse8_k32_pool_dense_0p1s_f64
+        rollouts_root: /cpfs29jb/data/zhaozc/project/Cosmos3forMultiGT/runtime/rollouts/navtrain_diverse8_k32slots_allcosmos_cuda_v1_gpu512

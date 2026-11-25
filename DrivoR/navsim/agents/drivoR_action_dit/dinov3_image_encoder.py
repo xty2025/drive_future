@@ -1,4 +1,4 @@
-"""Official DINOv3 backbones with frozen weights, Q/V LoRA and optional scene queries."""
+"""Official DINOv3 backbones with Q/V LoRA, full finetuning or frozen weights."""
 
 import logging
 import math
@@ -24,9 +24,16 @@ def build_official_dinov3(model_name):
         raise FileNotFoundError(f"Official DINOv3 source not found: {source}")
     if str(source) not in sys.path:
         sys.path.insert(0, str(source))
-    from dinov3.hub.backbones import dinov3_vits16, dinov3_vitl16
+    from dinov3.hub.backbones import (
+        dinov3_vits16, dinov3_vitb16, dinov3_vitl16, dinov3_vith16plus,
+    )
 
-    constructors = {"dinov3_vits16": dinov3_vits16, "dinov3_vitl16": dinov3_vitl16}
+    constructors = {
+        "dinov3_vits16": dinov3_vits16,
+        "dinov3_vitb16": dinov3_vitb16,
+        "dinov3_vitl16": dinov3_vitl16,
+        "dinov3_vith16plus": dinov3_vith16plus,
+    }
     if model_name not in constructors:
         raise ValueError(f"Unsupported DINOv3 backbone: {model_name}")
     return constructors[model_name](pretrained=False)
@@ -62,8 +69,14 @@ def load_modelscope_dinov3(model, path):
         for norm in ("norm1", "norm2"):
             for kind in ("weight", "bias"):
                 state[dst + norm + "." + kind] = take(src + norm + "." + kind)
-        for target, origin in (("attn.proj", "attention.o_proj"),
-                               ("mlp.fc1", "mlp.up_proj"), ("mlp.fc2", "mlp.down_proj")):
+        # H+ retains the official SwiGLU: silu(gate(x)) * up(x), then down.
+        # S/B/L retain the existing GELU MLP and its exact loading arithmetic.
+        if hasattr(block.mlp, "w1"):
+            mlp_mapping = (("mlp.w1", "mlp.gate_proj"),
+                           ("mlp.w2", "mlp.up_proj"), ("mlp.w3", "mlp.down_proj"))
+        else:
+            mlp_mapping = (("mlp.fc1", "mlp.up_proj"), ("mlp.fc2", "mlp.down_proj"))
+        for target, origin in (("attn.proj", "attention.o_proj"), *mlp_mapping):
             for kind in ("weight", "bias"):
                 state[dst + target + "." + kind] = take(src + origin + "." + kind)
         state[dst + "attn.qkv.weight"] = torch.cat(
@@ -109,8 +122,15 @@ class DinoV3ImageEncoder(nn.Module):
     def __init__(self, config, image_size, output_dim, num_cameras, num_scene_tokens,
                  visual_feature_mode="native_patches"):
         super().__init__()
-        if visual_feature_mode not in ("native_patches", "drivor_queries"):
+        if visual_feature_mode not in ("native_patches", "native_registers", "drivor_queries"):
             raise ValueError(f"Unknown visual_feature_mode: {visual_feature_mode}")
+        self.visual_feature_mode = visual_feature_mode
+        grid = config.get("current_patch_pool_grid", None)
+        self.current_patch_pool_grid = tuple(grid) if grid is not None else None
+        if self.current_patch_pool_grid is not None:
+            if (visual_feature_mode != "native_patches" or len(self.current_patch_pool_grid) != 2
+                    or any(type(n) is not int or n <= 0 for n in self.current_patch_pool_grid)):
+                raise ValueError("current_patch_pool_grid requires native_patches and two positive integers")
         self.use_scene_queries = visual_feature_mode == "drivor_queries"
         self.num_scene_tokens = int(num_scene_tokens) if self.use_scene_queries else 0
         if self.use_scene_queries and self.num_scene_tokens <= 0:
@@ -122,14 +142,22 @@ class DinoV3ImageEncoder(nn.Module):
         self.load_report = load_modelscope_dinov3(self.model, weight_file)
         self.num_features = self.model.num_features
         self.num_prefix_tokens = 1 + self.model.n_storage_tokens
+        if visual_feature_mode == "native_registers" and self.model.n_storage_tokens != 4:
+            raise ValueError("native_registers requires the four pretrained DINOv3 storage tokens")
         self.patch_size = tuple(self.model.patch_embed.patch_size)
         self.image_size = tuple(image_size)  # Existing config order: W,H.
         self.num_cameras = int(num_cameras)
         self.model.requires_grad_(False)
         self.use_lora = bool(config.use_lora) and int(config.lora_rank) > 0
+        self.full_finetune = bool(config.get("finetune", False)) and not self.use_lora
         if self.use_lora:
             for block in self.model.blocks:
                 block.attn.qkv = DinoV3LoRAQV(block.attn.qkv, int(config.lora_rank))
+        elif self.full_finetune:
+            # Load the native pretrained ViT above, without allocating any LoRA
+            # modules. Gradients also reach patch/token embeddings, K, biases,
+            # attention projections, FFNs, LayerScale and normalization.
+            self.model.requires_grad_(True)
         if self.use_scene_queries:
             self.scene_embeds = nn.Parameter(torch.randn(
                 1, self.num_cameras, self.num_scene_tokens, self.num_features) * 1e-6)
@@ -140,9 +168,10 @@ class DinoV3ImageEncoder(nn.Module):
         self.use_grid_mask = bool(config.get("use_grid_mask", True))
         self.grid_mask = GridMask(True, True, rotate=1, offset=False, ratio=0.5, mode=1, prob=0.7)
         self.train(True)
-        log.info("DINOv3 %s: loaded %s/%s source tensors; dim=%s; visual_mode=%s; Q/V LoRA rank=%s",
+        log.info("DINOv3 %s: loaded %s/%s source tensors; dim=%s; visual_mode=%s; Q/V LoRA rank=%s; full_finetune=%s",
                  config.model_name, self.load_report["consumed_tensors"], self.load_report["source_tensors"],
-                 self.num_features, visual_feature_mode, config.lora_rank if self.use_lora else 0)
+                 self.num_features, visual_feature_mode, config.lora_rank if self.use_lora else 0,
+                 self.full_finetune)
 
     @property
     def native_vit(self):
@@ -150,9 +179,10 @@ class DinoV3ImageEncoder(nn.Module):
 
     def train(self, mode=True):
         super().train(mode)
-        # Freeze base behaviour as well as parameters. In particular this keeps
-        # DINOv3's pretraining-only random RoPE rescaling disabled. LoRA/queries
-        # still receive gradients, and the outer GridMask keeps its train mode.
+        # Keep A28's native forward behavior in every finetuning mode, including
+        # disabling pretraining-only random RoPE rescaling. eval() does not stop
+        # autograd: full finetuning, LoRA and queries still receive gradients,
+        # and the outer GridMask keeps its train mode.
         self.model.eval()
         return self
 
@@ -180,6 +210,17 @@ class DinoV3ImageEncoder(nn.Module):
         tokens = self.model.norm(tokens)
         if self.use_scene_queries:
             visual = tokens[:, :self.num_scene_tokens]
+        elif self.visual_feature_mode == "native_registers":
+            # Read the normalized native storage tokens, excluding CLS. Patches
+            # still participate in every ViT block; only downstream scene K/V
+            # changes. No extra queries, pooling or parameters are introduced.
+            visual = tokens[:, 1:self.num_prefix_tokens]
         else:
             visual = tokens[:, self.num_prefix_tokens:]
+            if self.current_patch_pool_grid is not None:
+                # Pool normalized native spatial patches before the shared neck.
+                # CLS/register prefixes never participate; row-major order stays spatial.
+                patches = visual.transpose(1, 2).reshape(b * cameras, self.num_features, grid_h, grid_w)
+                visual = torch.nn.functional.adaptive_avg_pool2d(
+                    patches, self.current_patch_pool_grid).flatten(2).transpose(1, 2)
         return self.neck(visual).reshape(b, cameras * visual.shape[1], -1)

@@ -1,0 +1,13 @@
+defaults:
+  - drivoR_navtrain_random_pe_register
+  - _self_
+
+# Experiment 3: pretrained frozen Wan VAE, one future frame per encoding.
+# Pool each native latent grid to 2x2, giving 8x4 tokens with 48 channels.
+config:
+  future_register:
+    target_kind: wan_vae
+    pooling_grid: [2, 2]
+    vae:
+      source_file: /cpfs29jb/data/zhaozc/project/FastWam_re/src/fastwam/models/wan22/wan_video_vae.py
+      checkpoint_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.2-TI2V-5B

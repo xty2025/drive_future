@@ -9,6 +9,8 @@
 
 两者都直接继承原 A28，彼此不叠加，也不继承前面的 pooled patch、VAE、分组噪声、冻结 ViT 等改动。
 
+截至2026-10-31 10:20，两组均已完成真实FP32 navtest：**MoT 89.0147，Wan2.1 1.3B 87.9431**。各为25轮、16,625步、相同12,146个有效测试场景；完整配置与分项见[原半量表](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/exp/navtrain_half_ablations/ke/EXPERIMENT_RESULTS_SUMMARY.md)。
+
 ## MoT
 
 参考 `FastWam_re/src/fastwam/models/wan22/mot.py` 的逐层 expert 流程；仅移植 DiT/MoT 结构。
@@ -96,7 +98,7 @@ DrivoR/exp/navtrain_half_ablations/ke/eval_navtest_drivoR_half_a28_wan21_1p3b/<R
 
 验证记录：`exp/navtrain_half_ablations/validation_mot_wan21_20261025/`。
 
-14 项新增检查通过；MoT 小模型双卡训练＋FP32 验证完成，EMA 更新一次。实际 Wan2.1 单文件中 816 个待加载张量的形状全部匹配。补充原配置回归和 Wan2.1 双卡 smoke 在导入 torch/pytest 时被 DSW 共享文件系统 `Too many open files` 阻断，未进入模型执行；没有进行全尺寸模型训练或真实 NAVSIM 指标验证。详见 [validation.json](exp/navtrain_half_ablations/validation_mot_wan21_20261025/validation.json)。
+2026-10-25的初始本地验证：14 项新增检查通过；MoT 小模型双卡训练＋FP32 验证完成，EMA 更新一次。实际 Wan2.1 单文件中 816 个待加载张量的形状全部匹配。补充原配置回归和 Wan2.1 双卡 smoke 在导入 torch/pytest 时被 DSW 共享文件系统 `Too many open files` 阻断，未进入模型执行；当时尚未进行全尺寸训练或真实 NAVSIM 评测。此后两组完整训练及navtest均已完成，最终成绩见文首。初始记录见 [validation.json](exp/navtrain_half_ablations/validation_mot_wan21_20261025/validation.json)。
 
 ## DLC 提交
 
@@ -108,3 +110,36 @@ DrivoR/exp/navtrain_half_ablations/ke/eval_navtest_drivoR_half_a28_wan21_1p3b/<R
 | a28_wan21_1p3b | `dlc1qwjzt7r6p1oj` |
 
 实际启动命令、RunID 和训练/测试路径见 [提交记录](exp/navtrain_half_ablations/dlc_deployment_mot_wan21_20261025_004807/README.md)。
+
+<!-- MOT_SPEED_ROOT_CAUSE_20261029 -->
+
+## MoT速度问题的定位
+
+当前环境的DeepSpeed在每个梯度hook里反复统计全部参与参数，产生O(N²)的CPU图遍历。MoT生成器有1646个参数张量，Wan5B为830个；双卡全尺寸隔离对照中，按反向图缓存计数后，MoT整步13.06s→1.31s，通信序列不变。梯度与更新的小模型对照通过；本地测试未修改正在运行的DLC。
+
+[具体调用位置、验证数据和修复原型](/cpfs29jb/data/zhaozc/project/drive_future/artifacts/mot_speed_followup_20261029_120448/REPORT.md)。
+
+### 2026-10-29：训练入口已接入修复
+
+`run_training.py` 和复用它的 `run_training_full.py` 默认启用
+`runtime.deepspeed_grad_count_cache=true`。仅 DeepSpeed 策略安装进程内补丁：同一反向图的
+参数参与计数复用缓存，下一次 backward 重新计数；不修改 conda 内的 DeepSpeed 文件。
+MoT、Wan2.2 5B、Wan2.1 1.3B 的原训练脚本都自动生效，DDP 实验不安装补丁。
+回退对照可追加 `runtime.deepspeed_grad_count_cache=false`。
+
+13 项检查及双卡短测通过。缩小维度的真实 MoT / 联合 DiT 模块保留 64 proposals、
+梯度累积 2、ZeRO-2 和 fused AdamW，修复前后的 loss、梯度分片、参数更新在两张卡上
+最大差异均为 0；4 次反向的扫描次数由 MoT 的 752 次、Wan 的 404 次降为 4 次。
+这些短测验证正确性，不代表完整模型在线吞吐或 NAVSIM 成绩。
+
+自动续训也已补充识别 DeepSpeed 的目录式 `.ckpt`，恢复使用含完整优化器分片的目录，
+而不是仅供 FP32 测试的导出文件。运行进程需要恢复启动才能载入补丁；2026-10-29 已按用户授权在原 DLC 停止旧训练并恢复，
+模型/优化器/scheduler 和 192 个 rank 的补丁均通过在线核验。
+修复、验证及同 RunID 恢复命令见
+[修复记录](/cpfs29jb/data/zhaozc/project/drive_future/artifacts/deepspeed_grad_cache_fix_20261029_171520/README.md)。
+
+[原DLC停止旧训练及完整断点恢复记录](/cpfs29jb/data/zhaozc/project/drive_future/artifacts/dlc_workspace_26585/resume_zero_cache_20261029_172549/README.md)。
+
+## MoT最终成绩（2026-10-31 10:20）
+
+[FP32 navtest CSV](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/exp/navtrain_half_ablations/ke/eval_navtest_drivoR_half_a28_mot/half_a28_mot_seed2_after_dlcrd7vgruhrjp07_20261026_003951/2026.10.31.07.12.07.csv)：PDMS **89.0147**，相对A28-half **-4.3781**。测试使用[version_1/last.fp32.ckpt](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/exp/navtrain_half_ablations/ke/training_drivoR_half_a28_mot/half_a28_mot_seed2_after_dlcrd7vgruhrjp07_20261026_003951/lightning_logs/version_1/checkpoints/last.fp32.ckpt)；[实际续训日志](/cpfs29jb/data/zhaozc/project/drive_future/artifacts/dlc_workspace_26585/resume_zero_cache_20261029_172549/state/dlcrd7vgruhrjp07/node0.attempt2.train.log)确认最终25轮/16,625步。EP为82.0674，较A28-half低7.6059点。结论仅适用于当前MoT适配、初始化和半量训练预算，不能推广到所有MoT架构。[本次CSV、实际配置及权重核对](/cpfs29jb/data/zhaozc/project/drive_future/artifacts/results_update_20261031_101701/evidence.json)。

@@ -39,6 +39,7 @@ config:
     sigma_min: 0.1
     # FastWAM configs/train.yaml evaluation default; each step converts X to V.
     num_inference_steps: 10
+    inference_kv_cache: true  # Per-sampling-call GPU cache; never reused during training or across scenes.
     # Normal and long GT have independent best-of-64 velocity losses.
     loss_reduction: best_of_k
 

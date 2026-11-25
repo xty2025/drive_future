@@ -1,0 +1,15 @@
+defaults:
+  - drivoR_action_dit_dinov3_vitl_human_xl1_diverse8_l1_register_scorer
+  - _self_
+
+# ViT-B dimensions for the joint DiT; vision still uses pretrained DINOv3-L.
+# Q/K/V are each 12*64=768 wide (2304 combined).
+config:
+  action_dit:
+    hidden_dim: 768
+    ffn_dim: 3072
+    num_heads: 12
+    attn_head_dim: 64
+    num_layers: 12
+    gradient_checkpointing: false
+    pretrained_path: null

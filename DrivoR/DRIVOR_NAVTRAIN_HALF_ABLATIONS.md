@@ -1,6 +1,8 @@
-# 半量 navtrain：A23 / A27 / A28 及 A28 的 12 组独立改动
+# 半量 navtrain：A23 / A27 / A28 与 DiT 消融
 
-共 **15 个实验**。三个基线和十二个改动均使用 `run_training.py`、同一份 42,555 场景的 `navtrain_half`；原 val 18,179 场景保留用于每轮验证。十二个改动的 agent 配置都直接继承原 A28，互不叠加。
+2026-10-29 起，后续消融以改动 17 作为新 baseline，使用加速后的共用实现。新系列的配置与启动命令见 [DRIVOR_METHOD17_ABLATIONS.md](DRIVOR_METHOD17_ABLATIONS.md)，结果记录在 `exp/method17_half_ablations/ke/EXPERIMENT_RESULTS_SUMMARY.md`。
+
+当前共 **24 个实验**，均使用 `run_training.py`、同一份42,555场景的`navtrain_half`；原val 18,179场景保留用于每轮验证。下方主表列出最初的3个基线＋12个改动，后续增加6B、13～20，详见文末。改动1～16（含6B）独立基于原A28；改动17、18、20独立基于L尺寸随机DiT（改动14），改动19基于原A28。
 
 新的输出根目录是 `DrivoR/exp/navtrain_half_ablations/`；下面每个实验有独立训练、权重和 navtest 目录。RGB/OSS 缓存继续复用原目录，不会因切换输出根目录而重建视频缓存。
 
@@ -158,3 +160,35 @@ DrivoR/exp/navtrain_half_ablations/
 - 其他 GPU 的占卡/任务进程保持原样；本地轻量 GPU 验证仅使用空闲 GPU 0、1。
 
 详细验证记录位于 `exp/navtrain_half_ablations/validation_20261024/`。
+
+## 改动 6B：无 LoRA 的原生冻结 ViT
+
+2026-10-26 增加独立重跑 `a28_frozen_vit_no_lora`：原生 DINOv3-L 预训练权重、完全冻结、不构造 LoRA，当前与未来共享同一编码器。其余沿用 A28 半量。旧改动6配置与结果保留。
+
+```bash
+bash DrivoR/scripts/training/run_drivor_half_a28_frozen_vit_no_lora_train_eval.sh
+```
+
+详情见 [新版配置、命令与验证](DRIVOR_HALF_FROZEN_VIT_NO_LORA.md)。
+
+## 改动13：Register RoPE从0重新编号
+
+独立A28半量版本`a28_register_rope_reset`，保留[A8,R32]顺序，Action为0～7，Register为0～31；继续使用LoRA与EMA，其余监督和Scorer均沿用A28。
+
+```bash
+bash DrivoR/scripts/training/run_drivor_half_a28_register_rope_reset_train_eval.sh
+```
+
+[配置、实现与验证](DRIVOR_HALF_REGISTER_ROPE_RESET.md)。
+
+## 改动14～16：ViT-L/S/B维度的随机DiT
+
+新增三版均保留A28半量、视觉LoRA＋EMA、register融合Scorer和原loss。DiT采用L：24层1024维/16×64/FFN4096；S：12层384维/6×64/FFN1536；B：12层768维/12×64/FFN3072，均随机初始化。含register的DiT参数量分别413.52M、30.55M、119.79M。
+
+[三组配置、启动命令和验证](DRIVOR_HALF_DIT_SIZE_RANDOM.md)。
+
+## 改动17～20：Register RoPE、排列与可学习PE
+
+新增四组：17为L尺寸DiT的Register RoPE重置版；18在相同基线上将Register前置、两段RoPE各自从0开始；19/20分别在原A28预训练DiT和L尺寸随机DiT上，新增Action可学习PE并关闭A/R的RoPE。四组均保持R读A、A不读R，分支内部互相可读。
+
+[四组配置、训练测试命令与验证](DRIVOR_HALF_POSITION_ABLATIONS.md)。

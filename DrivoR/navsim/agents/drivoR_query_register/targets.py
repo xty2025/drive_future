@@ -17,7 +17,7 @@ class QueryFutureRegisterTargetBuilder(FutureRegisterTargetBuilder):
         if bool(result['multi_gt_fallback']):
             # A missing export falls back to the actual human trajectory, so
             # pair that row with its actual future frames as well.
-            logged = _human_future_targets(scene, self.sensor_blobs_path, self.image_size)
+            logged = _human_future_targets(scene, self.sensor_blobs_path, self.image_size, self.human_cache_root)
             result['future_register_images'][0] = logged['human_future_register_images']
             result['future_register_valid'][0] = logged['human_future_register_valid']
         return result

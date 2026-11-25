@@ -11,9 +11,12 @@ def register_error(predicted, target, valid, timesteps, schedule, loss_type):
     if loss_type == 'velocity':
         sigma = schedule.sigma(timesteps).clamp(schedule.sigma_min,1.)
         difference = difference / sigma[...,None,None,None]
-    elif loss_type != 'x_mse':
+    elif loss_type not in ('x_mse', 'x_l1'):
         raise ValueError(f'Unknown future-register loss: {loss_type}')
-    per_time = difference.square().mean((-1,-2))
+    # Direct clean-feature L1 has neither the velocity denominator nor the
+    # schedule's training weight. Existing velocity/X-MSE paths are unchanged.
+    error = difference.abs() if loss_type == 'x_l1' else difference.square()
+    per_time = error.mean((-1,-2))
     per_candidate = per_time.masked_fill(~valid,0.).sum(-1)/valid.sum(-1).clamp_min(1)
     if loss_type == 'velocity':
         per_candidate = per_candidate*schedule.training_weight(timesteps)

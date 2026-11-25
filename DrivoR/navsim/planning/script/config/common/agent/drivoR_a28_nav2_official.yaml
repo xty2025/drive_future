@@ -1,0 +1,14 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Keep the reproduced A28 architecture, losses and six PDMS supervision heads.
+# These coefficients select a proposal; they do not redefine Oracle labels.
+config:
+  noc: 10
+  dac: 13
+  ddc: 6
+  ttc: 14
+  ep: 15
+  comfort: 2
+

@@ -20,6 +20,8 @@ from navsim.common.dataclasses import SceneFilter
 from navsim.common.dataloader import SceneLoader
 from navsim.planning.training.dataset import CacheOnlyDataset, Dataset
 from navsim.planning.training.agent_lightning_module import AgentLightningModule
+from navsim.planning.training.deepspeed_runtime import enable_deepspeed_gradient_count_cache
+from navsim.planning.training.dit_runtime import configure_dit_checkpointing
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +52,10 @@ def resolve_train_checkpoint(output_dir, explicit_path=None, auto_resume: bool =
     """Honor explicit resumes; automatic discovery is confined to this run."""
     if explicit_path is not None or not auto_resume:
         return explicit_path
-    checkpoints = [path for path in Path(output_dir).rglob("*.ckpt") if path.is_file()]
+    # Lightning's ZeRO checkpoints are directories, with `latest` written after
+    # saving the model/optimizer shards. Do not mistake them for missing weights.
+    checkpoints = [path for path in Path(output_dir).rglob("*.ckpt")
+                   if path.is_file() or (path.is_dir() and (path / "latest").is_file())]
     if not checkpoints:
         return None
     last_checkpoints = [path for path in checkpoints if path.name == "last.ckpt"]
@@ -67,6 +72,11 @@ def sync_scheduler_dataset_size(cfg, agent, dataset):
         agent.scheduler_args.dataset_size = len(dataset)
         cfg.agent.scheduler_args.dataset_size = len(dataset)
         logger.info('Scheduler dataset_size set from actual training data: %d', len(dataset))
+
+
+def validation_target_builders(agent):
+    builder = getattr(agent, 'get_validation_target_builders', agent.get_target_builders)
+    return builder()
 
 
 
@@ -121,7 +131,7 @@ def build_datasets(cfg: DictConfig, agent: AbstractAgent) -> Tuple[Dataset, Data
     val_data = Dataset(
         scene_loader=val_scene_loader,
         feature_builders=agent.get_feature_builders(),
-        target_builders=agent.get_target_builders(),
+        target_builders=validation_target_builders(agent),
         cache_path=cfg.cache_path,
         force_cache_computation=cfg.force_cache_computation,
     )
@@ -149,6 +159,7 @@ def main(cfg: DictConfig) -> None:
 
     logger.info("Building Agent")
     agent: AbstractAgent = instantiate(cfg.agent)
+    configure_dit_checkpointing(agent, cfg.get('runtime', {}).get('dit_gradient_checkpointing'))
 
     logger.info("Building Lightning Module")
     lightning_module_class = getattr(agent, "lightning_module_class", AgentLightningModule)
@@ -178,7 +189,7 @@ def main(cfg: DictConfig) -> None:
         val_data = CacheOnlyDataset(
             cache_path=cfg.cache_path,
             feature_builders=agent.get_feature_builders(),
-            target_builders=agent.get_target_builders(),
+            target_builders=validation_target_builders(agent),
             log_names=cfg.val_logs,
         )
     else:
@@ -202,6 +213,10 @@ def main(cfg: DictConfig) -> None:
 
     logger.info("Building Trainer")
     trainer = pl.Trainer(**cfg.trainer.params, callbacks=agent.get_training_callbacks())
+    enable_deepspeed_gradient_count_cache(
+        trainer.strategy,
+        enabled=cfg.get("runtime", {}).get("deepspeed_grad_count_cache", True),
+    )
 
     if cfg.validation_run:
         logger.info("Starting Validation")

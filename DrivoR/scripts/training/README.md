@@ -1,5 +1,7 @@
 # DrivoR 与 Action-DiT：当前启动命令
 
+新增五组**完整navtrain、原结构随机Action-DiT、关闭RoPE＋Action可学习PE**实验，统一加速并在训练后固定seed2/FP32测试。模型配置、五条独立DLC命令和验证记录见[五组实验说明](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/DRIVOR_NAVTRAIN_RANDOM_PE_EXPERIMENTS.md)。入口为`run_drivor_navtrain_random_pe_train_eval.sh 1..5`。
+
 各脚本均使用 `run_training.py`。在 **PAI-DLC 配置 8 个节点、每节点 8 张 GPU**，每个模型分别提交一个任务，启动命令各填写一次。DLC 自动分配节点、分发命令并注入 `WORLD_SIZE/RANK/MASTER_ADDR/MASTER_PORT`，不需要 hostfile、手写 IP 或逐节点启动。
 
 默认均为 **8×8 卡、每卡 batch 1、累积 1、总 batch 64、BF16、25 epochs、seed 2、峰值 LR 2e-4**。各入口都启用 fused AdamW、每卡 4 个数据 workers、2 个 Oracle 进程、CPU threads 1、prefetch 2，以及训练模型的 `seed + global_rank` 随机流。
@@ -606,3 +608,10 @@ PYTHONPATH="DrivoR:DrivoR/nuplan-devkit" \
 两个脚本已通过 Bash 语法、Hydra 配置展开和实际启动参数检查。`tests/test_training_launchers.py` 的 10 项测试验证 DLC 环境变量自动接入、节点编号、共享任务目录、配置查询及数量覆盖；`tests/test_action_dit.py` 的 25 项测试验证模型与优化器，其中同时验证两种 Agent 从旧四卡配置改为 64 卡后，基础 LR 仍为 `2e-4`，按原配置计算的调度总步数仍为 33225。合计 **35 项通过**。
 
 本机还模拟 DLC 注入的节点环境，使用脚本生成的 torchrun 参数启动 2 个节点、每节点 2 个 CPU 进程，完成 Lightning DDP 的两步训练，验证了全局/本地 rank、数据分片、梯度同步和参数一致性。该检查没有启动真实 DLC 8 机 64 卡任务，也不覆盖跨机器的 NCCL 网络连通性；详见 [启动验证记录](../../../environment/drivor_multinode_validation.json)。
+
+
+## A28 Proposal数、未来时间网格与Diverse监督数（2026-11-09）
+
+7组分别为Proposal 16/32/128、未来4秒1Hz/2秒2Hz、H＋D2/H＋D4，均继承全量navtrain预训练A28。动作始终4秒2Hz、8个pose；两组4帧未来分支各预测16个原生Register并送Scorer。训练及正式测试固定seed2。
+
+启动入口：`bash /cpfs29jb/data/zhaozc/project/drive_future/DrivoR/scripts/training/run_drivor_a28_count_time_train_eval.sh <1..7>`，8节点×8卡，每节点执行同一命令。完整配置表与七条命令见[现有配置说明第15节](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/DRIVOR_ACTION_DIT_METHOD17_GAPFILL.md#15-a28-proposal数未来时间网格与diverse轨迹数消融2026-11-09)。已按指定顺序续接到`dlc1aktix72nfi39`、`dlc16mhamjyg8qtw`、`dlcsbo8i3ld3ajoc`、`dlc18onp57b25zc1`，全部32节点核对通过。前三个DLC各串行两组；最后一个的D4接在原冻结未来ViT复跑之后。Proposal数量及未来时间/Scorer维度的训测配置已逐组核对。

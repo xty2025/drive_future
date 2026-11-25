@@ -1,0 +1,14 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - gapfill_defaults
+  - override /agent: drivoR_gapfill_a28_ltx_2b_vae_both_frozen_patch4
+  - _self_
+
+experiment_name: training_drivoR_gapfill_a28_ltx_2b_vae_both_frozen_patch4
+trainer:
+  params:
+    strategy: deepspeed_stage_2
+    precision: 32-true

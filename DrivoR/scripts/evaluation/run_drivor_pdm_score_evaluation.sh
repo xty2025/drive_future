@@ -152,9 +152,11 @@ cd -- "${DRIVOR_ROOT}"
 # agent.score_worker=null：推理时 Agent 不计算 Oracle；最终 PDM 打分由 rank 0 的 worker 完成。
 # 评测不使用合成训练集；避免展开及向评分进程传输其庞大的 token 过滤列表。
 # logger=false：predict 不需要 Lightning 日志，也不会在 DrivoR 根目录生成 lightning_logs/。
+# Default all launchers to the scene-keyed seed2 protocol; train/eval pipelines also pin seed=2 explicitly.
 DRIVOR_STATUS=0
 "${DRIVOR_LAUNCH[@]}" "${NAVSIM_DEVKIT_ROOT}/navsim/planning/script/run_pdm_score_multi_gpu.py" \
     train_test_split=navtest \
+    seed=2 \
     train_test_split_synthetic/scene_filter=all_scenes \
     agent=drivoR \
     "agent.checkpoint_path='${DRIVOR_CHECKPOINT}'" \

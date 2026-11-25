@@ -10,8 +10,8 @@ so the gallery has to stay where it is written relative to the run folders. With
 thumbnails (JPEG) and full-resolution figures (WebP, decoded only when opened) are data URIs and every run's
 summary.md is inlined.
 
-With --pairs, columns of every run (models.json order) are compared in pairs, 1-2, 3-4, ... (--pairs adjacent) or
-1-2, 2-3, 3-4, ... (--pairs chain), in a full-navtest table from their evaluation CSVs: PDMS difference B - A with a
+With --pairs, columns of every run (models.json order) are compared in pairs, 1-2, 3-4, ... (--pairs adjacent),
+1-2, 2-3, 3-4, ... (--pairs chain) or an explicit 1-based list such as --pairs 1-2,3-4,1-3,2-4, in a full-navtest table from their evaluation CSVs: PDMS difference B - A with a
 95% interval over the test scenes, scenes that move by >= 0.5 in each direction, and the sub-metric differences. When
 every section shows the same models (e.g. one run per split) the table is shown once above the tabs.
 """
@@ -33,7 +33,9 @@ SUB = (("NC", "no_at_fault_collisions"), ("DAC", "drivable_area_compliance"), ("
        ("C", "comfort"), ("EP", "ego_progress"))
 GROUP_TEXT = {"ref_better": "{ref} 好、{other} 多数失败", "other_better": "{other} 好、{ref} 失败",
               "disagree": "模型之间不一致", "scorer_miss": "打分器漏掉好候选", "low_coverage": "有模型没有好候选",
-              "all_good": "全部都好", "manual": "指定场景", "overview": "总览"}
+              "all_good": "全部都好", "manual": "指定场景", "overview": "总览",
+              # visualize_register_attention.py
+              "current_registers": "当前帧 register → 当前帧 patch", "dit_registers": "DiT 未来 register → 当前帧 patch"}
 
 
 def parse_args():
@@ -42,7 +44,7 @@ def parse_args():
     parser.add_argument("--title", required=True)
     parser.add_argument("--intro", default="", help="paragraph under the title")
     parser.add_argument("--section", nargs=3, action="append", required=True, metavar=("TITLE", "DIR", "INTRO"))
-    parser.add_argument("--pairs", choices=("adjacent", "chain"), help="add a full-navtest table of column pairs")
+    parser.add_argument("--pairs", help="adjacent, chain, or 1-based column pairs like 1-2,3-4,1-3,2-4")
     parser.add_argument("--thumb-width", type=int, default=960)
     parser.add_argument("--embed", action="store_true", help="self-contained page: images and summaries inlined")
     parser.add_argument("--full-quality", type=int, default=90, help="WebP quality of the embedded full figures")
@@ -86,7 +88,13 @@ def pair_rows(run, mode):
     meta = json.loads((run / "models.json").read_text(encoding="utf-8"))
     labels = list(meta["titles"])
     rows = []
-    for a, b in (zip(labels[:-1], labels[1:]) if mode == "chain" else zip(labels[0::2], labels[1::2])):
+    if mode == "chain":
+        pairs = list(zip(labels[:-1], labels[1:]))
+    elif mode == "adjacent":
+        pairs = list(zip(labels[0::2], labels[1::2]))
+    else:
+        pairs = [tuple(labels[int(i) - 1] for i in pair.split("-")) for pair in mode.split(",")]
+    for a, b in pairs:
         csv_a, csv_b = (read_csv(meta["models"][label]["eval_dir"]) for label in (a, b))
         tokens = sorted(set(csv_a) & set(csv_b))
         score = lambda table, field: np.array([float(table[t][field]) for t in tokens])  # noqa: E731
@@ -257,7 +265,7 @@ def main():
     for number, (title, run, intro) in enumerate(args.section):
         run = Path(run).resolve()
         meta = json.loads((run / "models.json").read_text(encoding="utf-8")) if (run / "models.json").exists() else {}
-        families = meta.get("families", [])
+        families = meta.get("contrast", meta.get("families", []))
         entries = read_entries(run)
         cards, groups = [], []
         for image, caption in entries:

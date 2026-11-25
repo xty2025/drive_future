@@ -1,0 +1,5 @@
+defaults:
+  - drivoR_gapfill_a28_vjepa21_both_ema_patch4
+  - _self_
+
+# Same recipe as the 94.0718 run; independently train again with seed2.

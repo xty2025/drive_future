@@ -13,6 +13,7 @@ from typing import Dict, Tuple, Any, List
 from navsim.common.dataclasses import Trajectory
 from navsim.planning.training.rank_performance import RankPerformanceRecorder
 from navsim.planning.training.random_seed import seed_model_randomness
+from navsim.planning.training.inference_seed import scene_randomness, select_scene
 from navsim.planning.training.validation_pdms import summarize_scene_pdms, write_epoch_pdms
 from navsim.agents.abstract_agent import AbstractAgent
 from navsim.common.dataclasses import Trajectory
@@ -89,7 +90,7 @@ class AgentLightningModule(pl.LightningModule):
 
     def __init__(self, agent: AbstractAgent, for_viz=False, log_local_steps=True,
                  console_log_interval=25, performance_diagnostics=None, training_seed=None,
-                 validation_fp32=True):
+                 validation_fp32=True, prediction_seed=None):
         """
         Initialise the lightning module wrapper.
         :param agent: agent interface in NAVSIM
@@ -109,6 +110,9 @@ class AgentLightningModule(pl.LightningModule):
         self.training_seed = int(training_seed) if training_seed is not None else None
         self._model_rng_seed = None
         self.validation_fp32 = bool(validation_fp32)
+        # Used by standalone navtest. Training and epoch-val retain their own
+        # existing RNG policy unless an evaluation caller explicitly opts in.
+        self.prediction_seed = int(prediction_seed) if prediction_seed is not None else None
         self._validation_pdms = {}
 
     def on_train_start(self) -> None:
@@ -410,6 +414,18 @@ class AgentLightningModule(pl.LightningModule):
         return self.predict_step_drivor(batch, batch_idx)
 
     def predict_step_drivor(self, batch: Tuple[Dict[str, Tensor], Dict[str, Tensor], List[str]], batch_idx: int):
+        if self.prediction_seed is not None:
+            features, targets, tokens = batch
+            result = {}
+            for index, token in enumerate(tokens):
+                single = (select_scene(features, index, len(tokens)),
+                          select_scene(targets, index, len(tokens)), [token])
+                with scene_randomness(self.prediction_seed, token, self.device):
+                    result.update(self._predict_step_drivor(single, batch_idx))
+            return result
+        return self._predict_step_drivor(batch, batch_idx)
+
+    def _predict_step_drivor(self, batch: Tuple[Dict[str, Tensor], Dict[str, Tensor], List[str]], batch_idx: int):
         features, targets, tokens = batch
         self.agent.eval()
         with torch.no_grad():

@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Keep the native ViT's four registers; average all four within each frame.
+config:
+  future_register:
+    register_pool_count: 1

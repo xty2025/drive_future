@@ -1,0 +1,5 @@
+defaults:
+  - drivoR_gapfill_a28_dinov2_ema
+  - _self_
+
+# Same recipe as the 94.0391 run; independently train again with seed2.

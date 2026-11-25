@@ -1,0 +1,11 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Each future frame uses 2x2 pooled native DINOv3 patch features from the EMA ViT.
+# The same 4x1024 features are both the noise anchor and the prediction target.
+config:
+  future_register:
+    target_kind: dinov3_patches
+    teacher_mode: ema
+    pooling_grid: [2, 2]

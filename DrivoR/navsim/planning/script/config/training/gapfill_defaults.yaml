@@ -1,0 +1,6 @@
+defaults:
+  - navtrain_random_pe_defaults
+  - _self_
+
+# Shared execution settings only; individual agent presets choose initialization.
+# 25 epochs, 8x8 GPUs, global batch 64, BF16 train, independent FP32 validation.

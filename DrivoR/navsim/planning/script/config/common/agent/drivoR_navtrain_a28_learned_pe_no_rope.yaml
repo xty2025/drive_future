@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_navtrain_random_pe_register
+  - _self_
+
+# Pretrained A28 control: all other settings match the completed random A31.
+# Only Action-DiT initialization differs; retain the native DINOv3 EMA registers.
+config:
+  action_dit:
+    pretrained_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/ActionDiT_linear_interp_Wan22_alphascale_256hdim_1024ffn_3outdim.pt

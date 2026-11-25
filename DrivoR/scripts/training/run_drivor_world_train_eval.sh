@@ -57,5 +57,5 @@ PY
     )"
     DRIVOR_EXPERIMENT="eval_navtest_drivoR_${DRIVOR_VARIANT}" NPROC_PER_NODE=8 \
     bash "${DRIVOR_ROOT}/scripts/evaluation/run_drivor_world_evaluation.sh" \
-        "${DRIVOR_VARIANT}" "${DRIVOR_LAST_CKPT}"
+        "${DRIVOR_VARIANT}" "${DRIVOR_LAST_CKPT}" seed=2
 fi

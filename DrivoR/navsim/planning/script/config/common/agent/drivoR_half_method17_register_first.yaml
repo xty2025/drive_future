@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# Only permute the two branches: [R32,A8]. Their RoPE still restarts separately.
+config:
+  future_register:
+    token_order: register_first

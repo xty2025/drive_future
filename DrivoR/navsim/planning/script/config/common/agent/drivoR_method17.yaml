@@ -1,0 +1,6 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# The agent defines the accelerated Method17 model only. Training configs
+# select navtrain or the train/val union; no half-data filter is inherited here.

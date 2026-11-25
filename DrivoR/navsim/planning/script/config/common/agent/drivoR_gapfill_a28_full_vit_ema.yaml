@@ -1,0 +1,15 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Current-code A28: native DINOv3 ViT-L full finetuning, with no LoRA modules.
+# Keep the same native register targets; the future ViT averages every trained
+# native weight after the optimizer step, and never receives target gradients.
+config:
+  image_backbone:
+    use_lora: false
+    lora_rank: 0
+    finetune: true
+  future_register:
+    teacher_mode: ema
+    freeze_current_vit: false

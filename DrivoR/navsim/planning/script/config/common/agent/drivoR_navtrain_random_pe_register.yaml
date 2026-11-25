@@ -1,0 +1,39 @@
+defaults:
+  - drivoR_action_dit_dinov3_vitl_human_xl1_diverse8_l1_register_scorer
+  - _self_
+
+# Experiment 1: original A28 geometry, random DiT, learned Action PE.
+# The training preset selects all 85,109 navtrain scenes independently.
+config:
+  long_trajectory_additional_poses: 0
+  multi_gt:
+    enabled: false
+  action_dit:
+    pretrained_path: null
+    hidden_dim: 256
+    ffn_dim: 1024
+    freq_dim: 256
+    num_heads: 24
+    attn_head_dim: 128
+    num_layers: 30
+    gradient_checkpointing: false
+    inference_kv_cache: true
+    num_inference_steps: 10
+  future_register:
+    enabled: true
+    stage: joint
+    target_kind: dinov3_registers
+    image_size: [384, 384]
+    token_order: action_first
+    attention_mode: register_reads_action
+    rope_mode: none
+    action_pe: learned
+    supervision_scope: human_and_diverse
+    human_loss_type: l1
+    loss_type: velocity
+    teacher_batch_size: 32
+    human_image_cache_root: ${oc.env:DRIVOR_HUMAN_FUTURE_CACHE_DIR,auto}
+    init_checkpoint: null
+    scorer:
+      enabled: true
+      fusion: project

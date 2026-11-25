@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_gapfill_a28_full_vit_ema
+  - _self_
+
+# Same fully trainable native current ViT, but its independent pretrained future
+# copy stays permanently frozen instead of following the current ViT by EMA.
+config:
+  future_register:
+    teacher_mode: frozen

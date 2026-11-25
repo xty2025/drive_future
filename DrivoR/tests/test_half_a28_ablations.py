@@ -26,10 +26,26 @@ from test_action_dit_register import TinyEncoder, native_model, oracle
 from test_diverse8_register import compose as compose_agent, sample
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANTS = ('a23', 'a27', 'a28', 'a28_random_dit', 'a28_patch16', 'a28_register_first',
-            'a28_bidirectional', 'a28_shared_vit', 'a28_frozen_vit', 'a28_dit1024',
-            'a28_wan5b', 'a28_vae16', 'a28_grouped_noise')
+VARIANTS = ('a23', 'a27', 'a28', 'a28_random_dit', 'a28_patch16', 'a28_register_first', 'a28_register_rope_reset',
+            'a28_bidirectional', 'a28_shared_vit', 'a28_frozen_vit', 'a28_frozen_vit_no_lora', 'a28_dit1024',
+            'a28_wan5b', 'a28_vae16', 'a28_grouped_noise', 'a28_dit1024_24l_random',
+            'a28_dit384_12l_random', 'a28_dit768_12l_random',
+            'a28_dit1024_24l_random_register_rope_reset',
+            'a28_dit1024_24l_random_register_first_rope_reset',
+            'a28_learned_pe_no_rope', 'a28_dit1024_24l_random_learned_pe_no_rope')
+RANDOM_SIZE_SPECS = {
+    'a28_dit384_12l_random': (384, 1536, 6, 64, 12),
+    'a28_dit768_12l_random': (768, 3072, 12, 64, 12),
+    'a28_dit1024_24l_random': (1024, 4096, 16, 64, 24),
+}
 BASE = 'drivoR_action_dit_dinov3_vitl_human_xl1_diverse8_l1'
+POSITION_SPECS = {
+    'a28_dit1024_24l_random_register_rope_reset': ('action_first', 'separate', 'none'),
+    'a28_dit1024_24l_random_register_first_rope_reset': ('register_first', 'separate', 'none'),
+    'a28_learned_pe_no_rope': ('action_first', 'none', 'learned'),
+    'a28_dit1024_24l_random_learned_pe_no_rope': ('action_first', 'none', 'learned'),
+}
+LARGE_POSITION_VARIANTS = tuple(name for name in POSITION_SPECS if name != 'a28_learned_pe_no_rope')
 
 
 def agent_name(variant):
@@ -57,7 +73,7 @@ def tiny_agent(monkeypatch, variant, checkpoint='', scorer_heads=2):
     cfg.tf_d_model = 8; cfg.tf_d_ffn = 16; cfg.proposal_num = 4
     cfg.ref_num = 2; cfg.scorer_ref_num = 1; cfg.refiner_num_heads = scorer_heads
     cfg.pseudo_expert.path = '/absent/gt'
-    cfg.action_dit.update(dict(hidden_dim=16 if variant in ('a28_dit1024', 'a28_wan5b', 'a28_wan21_1p3b') else 8,
+    cfg.action_dit.update(dict(hidden_dim=16 if variant in ('a28_dit1024', 'a28_wan5b', 'a28_wan21_1p3b') or variant in RANDOM_SIZE_SPECS or variant in LARGE_POSITION_VARIANTS else 8,
         ffn_dim=32, freq_dim=8, num_heads=2, attn_head_dim=4, num_layers=2,
         num_inference_steps=2, gradient_checkpointing=False))
     if variant != 'a28_random_dit':
@@ -92,7 +108,9 @@ def test_primary_config_uses_same_half_scope_and_independent_a28_parent(variant)
     assert cfg.agent.config.long_trajectory_additional_poses == 0
     if variant.startswith('a28_'):
         raw = OmegaConf.load(ROOT / 'navsim/planning/script/config/common/agent' / (agent_name(variant) + '.yaml'))
-        assert list(raw.defaults) == [BASE + '_register_scorer', '_self_']
+        parent = ('drivoR_half_a28_dit1024_24l_random' if variant in LARGE_POSITION_VARIANTS
+                  else BASE + '_register_scorer')
+        assert list(raw.defaults) == [parent, '_self_']
         future = cfg.agent.config.future_register
         assert future.scorer.enabled and future.get('supervision_scope', 'human_and_diverse') == 'human_and_diverse'
         assert future.human_loss_type == 'l1' and future.loss_type == 'velocity'
@@ -101,6 +119,39 @@ def test_primary_config_uses_same_half_scope_and_independent_a28_parent(variant)
         assert cfg.agent.config.action_dit.hidden_dim == 3072
     if variant == 'a28_random_dit':
         assert cfg.agent.config.action_dit.pretrained_path is None
+    if variant in RANDOM_SIZE_SPECS:
+        action = cfg.agent.config.action_dit
+        assert (action.hidden_dim, action.ffn_dim, action.num_heads,
+                action.attn_head_dim, action.num_layers) == RANDOM_SIZE_SPECS[variant]
+        assert action.pretrained_path is None
+        assert action.num_heads * action.attn_head_dim == action.hidden_dim
+        assert cfg.agent.config.future_register.get('rope_mode', 'continuous') == 'continuous'
+        assert cfg.agent.config.image_backbone.use_lora
+    if variant == 'a28_register_rope_reset':
+        assert cfg.agent.config.future_register.rope_mode == 'separate'
+        assert cfg.agent.config.future_register.get('token_order', 'action_first') == 'action_first'
+        assert cfg.agent.config.future_register.get('teacher_mode', 'ema') == 'ema'
+        assert cfg.agent.config.image_backbone.use_lora
+    if variant in POSITION_SPECS:
+        future = cfg.agent.config.future_register
+        assert (future.token_order, future.rope_mode, future.action_pe) == POSITION_SPECS[variant]
+        assert future.attention_mode == 'register_reads_action'
+        assert future.get('teacher_mode', 'ema') == 'ema'
+        action = cfg.agent.config.action_dit
+        if variant in LARGE_POSITION_VARIANTS:
+            assert (action.hidden_dim, action.ffn_dim, action.num_heads,
+                    action.attn_head_dim, action.num_layers) == (1024, 4096, 16, 64, 24)
+            assert action.pretrained_path is None
+        else:
+            assert (action.hidden_dim, action.ffn_dim, action.num_heads,
+                    action.attn_head_dim, action.num_layers) == (256, 1024, 24, 128, 30)
+            assert action.pretrained_path is not None
+    if variant == 'a28_frozen_vit_no_lora':
+        assert not cfg.agent.config.image_backbone.use_lora
+        assert cfg.agent.config.image_backbone.lora_rank == 0
+        assert not cfg.agent.config.image_backbone.finetune
+        assert cfg.agent.config.future_register.teacher_mode == 'shared'
+        assert cfg.agent.config.future_register.freeze_current_vit
 
 
 @pytest.mark.parametrize('variant', VARIANTS)
@@ -160,6 +211,8 @@ def test_all_models_one_forward_shapes_detached_score_and_checkpoint_roundtrip(m
     agent = tiny_agent(monkeypatch, variant)
     features, targets = sample
     model = agent._drivor_model
+    if variant == 'a28_register_rope_reset':
+        assert model.action_dit.rope_mode == 'separate' and model.action_dit.rope_split == 8
     calls = []
     model.action_dit.register_forward_hook(lambda *args: calls.append(1))
     output = agent.forward_train(features, targets)
@@ -177,16 +230,20 @@ def test_all_models_one_forward_shapes_detached_score_and_checkpoint_roundtrip(m
     losses = agent.compute_loss(features, targets, agent.forward_train(features, targets))
     losses['loss'].backward()
     assert model.action_dit.head.weight.grad.abs().sum() > 0
-    if variant == 'a28_frozen_vit':
+    if variant in ('a28_frozen_vit', 'a28_frozen_vit_no_lora'):
         assert all(not p.requires_grad and p.grad is None for p in model.image_backbone.native_vit.parameters())
         assert model.image_backbone.neck.weight.grad.abs().sum() > 0
     if variant == 'a28_shared_vit':
         assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in model.image_backbone.native_vit.parameters())
         assert model.ema_teacher.encoder is model.image_backbone.native_vit
         assert list(model.ema_teacher.parameters()) == []
-    if variant in ('a28_dit1024', 'a28_wan5b'):
+    if variant in ('a28_dit1024', 'a28_wan5b') or variant in RANDOM_SIZE_SPECS or variant in LARGE_POSITION_VARIANTS:
         assert model.action_dit.scene_projection.weight.grad.abs().sum() > 0
         assert model.pos_embed[-1].out_features == 8  # Scorer stayed narrow.
+    if variant in POSITION_SPECS:
+        assert model.action_dit.rope_mode == POSITION_SPECS[variant][1]
+        if POSITION_SPECS[variant][2] == 'learned':
+            assert model.action_dit.action_position_embedding.grad.abs().sum() > 0
     checkpoint = tmp_path / 'model.ckpt'
     torch.save({'state_dict': {'agent.' + k: v for k, v in agent.state_dict().items()}}, checkpoint)
     restored = tiny_agent(monkeypatch, variant, str(checkpoint))

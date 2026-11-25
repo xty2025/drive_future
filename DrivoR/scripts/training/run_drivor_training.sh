@@ -174,7 +174,7 @@ exec "${DRIVOR_LAUNCH[@]}" "${NAVSIM_DEVKIT_ROOT}/navsim/planning/script/${DRIVO
     dataloader.params.batch_size=1 \
     agent.lr_args.name=AdamW \
     agent.lr_args.base_lr=0.0002 \
-    "+agent.lr_args.fused=${DRIVOR_FUSED_ADAMW:-true}" \
+    "++agent.lr_args.fused=${DRIVOR_FUSED_ADAMW:-true}" \
     "agent.num_gpus=${DRIVOR_WORLD_SIZE}" \
     agent.progress_bar=false \
     agent.config.refiner_ls_values=0.0 \

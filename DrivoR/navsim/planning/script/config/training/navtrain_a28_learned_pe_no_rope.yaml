@@ -1,0 +1,10 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - navtrain_random_pe_defaults
+  - override /agent: drivoR_navtrain_a28_learned_pe_no_rope
+  - _self_
+
+experiment_name: training_drivoR_navtrain_a28_learned_pe_no_rope

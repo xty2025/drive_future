@@ -1,0 +1,11 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# A28 Action flow generation; learned Register queries predict clean EMA targets.
+config:
+  future_register:
+    alignment:
+      action: flow
+      register: query
+    loss_type: x_l1

@@ -1,0 +1,13 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# B-size DiT only. Keep Method17's separate RoPE, native register targets and scorer.
+config:
+  action_dit:
+    hidden_dim: 768
+    ffn_dim: 3072
+    num_heads: 12
+    attn_head_dim: 64
+    num_layers: 12
+    pretrained_path: null

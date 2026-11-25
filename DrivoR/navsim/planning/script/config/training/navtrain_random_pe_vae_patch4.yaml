@@ -1,0 +1,10 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - navtrain_random_pe_defaults
+  - override /agent: drivoR_navtrain_random_pe_vae_patch4
+  - _self_
+
+experiment_name: training_drivoR_navtrain_random_pe_vae_patch4

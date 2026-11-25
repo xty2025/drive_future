@@ -18,9 +18,13 @@ class NativePatchImageEncoder(nn.Module):
         if not weight_file.is_file():
             raise FileNotFoundError(f"DINOv2 local weights not found: {weight_file}")
         model_name = str(config.model_name).removeprefix("timm/")
-        vit = timm.create_model(model_name, pretrained=True,
-                                pretrained_cfg_overlay={"file": str(weight_file)},
-                                img_size=(image_size[1], image_size[0]), num_classes=0)
+        if config.get('native_dynamic_geometry', False):
+            from .dinov2_native import build_native_dinov2
+            vit = build_native_dinov2(config)
+        else:
+            vit = timm.create_model(model_name, pretrained=True,
+                                    pretrained_cfg_overlay={"file": str(weight_file)},
+                                    img_size=(image_size[1], image_size[0]), num_classes=0)
         self.num_prefix_tokens = vit.num_prefix_tokens
         self.num_features = vit.num_features
         self.patch_size = vit.patch_embed.patch_size

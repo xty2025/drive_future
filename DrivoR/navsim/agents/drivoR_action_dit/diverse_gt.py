@@ -19,6 +19,11 @@ class DiverseTrajectoryTargetBuilder(AbstractTargetBuilder):
     def __init__(self, config):
         self.root = Path(config.path)
         self.top_k = int(config.get('top_k',8))
+        subset = config.get('supervision_top_k')
+        self.supervision_top_k = None if subset is None else int(subset)
+        if self.top_k < 1 or (self.supervision_top_k is not None
+                             and not 1 <= self.supervision_top_k <= self.top_k):
+            raise ValueError('Diverse supervision_top_k must lie within the source top_k slots')
         self.missing_policy = str(config.get('missing_policy','ignore'))
         if not self.root.is_dir():
             raise FileNotFoundError(f'Diverse8 GT root not found: {self.root}')
@@ -35,7 +40,8 @@ class DiverseTrajectoryTargetBuilder(AbstractTargetBuilder):
             raise ValueError('Diverse8 missing_policy must be ignore or error')
 
     def get_unique_name(self):
-        return f'drivor_diverse8_gt_v1_k{self.top_k}'
+        suffix = '' if self.supervision_top_k is None else f'_supervised{self.supervision_top_k}'
+        return f'drivor_diverse8_gt_v1_k{self.top_k}'+suffix
 
     def compute_targets(self, scene):
         return self.load(scene.scene_metadata.initial_token)
@@ -82,11 +88,23 @@ class DiverseTrajectoryTargetBuilder(AbstractTargetBuilder):
             valid[:count] = mask
             # This denotes generated GT-like rollouts, NOT the human itself.
             gt_like[:count] = like & mask
-        return {'pseudo_experts':torch.from_numpy(trajectories),
+        source_mask = valid.copy()
+        if self.supervision_top_k is not None:
+            # Keep original sparse slot identities so the paired video lookup
+            # still addresses the selected trajectory's own generated future.
+            selected = np.flatnonzero(valid)[:self.supervision_top_k]
+            valid[:] = False
+            valid[selected] = True
+            trajectories[~valid] = 0.
+            gt_like &= valid
+        result = {'pseudo_experts':torch.from_numpy(trajectories),
                 'pseudo_expert_mask':torch.from_numpy(valid),
                 'pseudo_expert_fallback':torch.tensor(False),
                 'diverse_gt_like_mask':torch.from_numpy(gt_like),
                 'diverse_gt_missing':torch.tensor(missing)}
+        if self.supervision_top_k is not None:
+            result['diverse_gt_source_mask'] = torch.from_numpy(source_mask)
+        return result
 
 
 class DrivoRActionDiTDiverseGTAgent(DrivoRActionDiTAuxiliaryAgent):
