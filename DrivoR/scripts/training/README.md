@@ -1,6 +1,6 @@
 # DrivoR 与 Action-DiT：当前启动命令
 
-新增五组**完整navtrain、原结构随机Action-DiT、关闭RoPE＋Action可学习PE**实验，统一加速并在训练后固定seed2/FP32测试。模型配置、五条独立DLC命令和验证记录见[五组实验说明](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/DRIVOR_NAVTRAIN_RANDOM_PE_EXPERIMENTS.md)。入口为`run_drivor_navtrain_random_pe_train_eval.sh 1..5`。
+新增五组**完整navtrain、原结构随机Action-DiT、关闭RoPE＋Action可学习PE**实验，统一加速并在训练后固定seed2/FP32测试。模型配置、五条独立DLC命令和验证记录见[五组实验说明](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/project_docs/DRIVOR_NAVTRAIN_RANDOM_PE_EXPERIMENTS.md)。入口为`run_drivor_navtrain_random_pe_train_eval.sh 1..5`。
 
 各脚本均使用 `run_training.py`。在 **PAI-DLC 配置 8 个节点、每节点 8 张 GPU**，每个模型分别提交一个任务，启动命令各填写一次。DLC 自动分配节点、分发命令并注入 `WORLD_SIZE/RANK/MASTER_ADDR/MASTER_PORT`，不需要 hostfile、手写 IP 或逐节点启动。
 
@@ -78,39 +78,39 @@ CSV 的 epoch 与 checkpoint 一样从0开始；重复验证同一 epoch 时更�
 
 ## 新增：Action-DiT 的直接 X-prediction L1
 
-两个新对照为 `human_xl1_diverse8_l1` 和 `single_gt_long_xl1`。两组对应的 `*_train_eval.sh` 会自动 FP32 navtest。完整 loss、配置及 DLC 命令见 [Action-DiT X L1](../../DRIVOR_ACTION_DIT_X_L1.md)。
+两个新对照为 `human_xl1_diverse8_l1` 和 `single_gt_long_xl1`。两组对应的 `*_train_eval.sh` 会自动 FP32 navtest。完整 loss、配置及 DLC 命令见 [Action-DiT X L1](../../project_docs/DRIVOR_ACTION_DIT_X_L1.md)。
 
 ## 新增：普通 Transformer Action/Future queries
 
-新增三个统一骨干的公平对照：human＋长 GT、human＋长 GT＋register、human＋diverse8。三个新配置共享参数初始化顺序，无 register 时完全不构造预测头或 teacher。对应 `*_train_eval.sh` 都会自动 FP32 navtest；完整配置和命令见 [三个 GT 对照](../../DRIVOR_QUERY_GT_BASELINES.md)。
+新增三个统一骨干的公平对照：human＋长 GT、human＋长 GT＋register、human＋diverse8。三个新配置共享参数初始化顺序，无 register 时完全不构造预测头或 teacher。对应 `*_train_eval.sh` 都会自动 FP32 navtest；完整配置和命令见 [三个 GT 对照](../../project_docs/DRIVOR_QUERY_GT_BASELINES.md)。
 
 原有四个 Action/Future query 版本共用 DINOv3-L 当前单前视、4 层普通 DrivoR Transformer、64 个 Action queries 和每候选 32 个 Future queries。没有 Action-DiT 加噪或多步推理；轨迹用直接 L1，Future 用 EMA teacher register L1。
 
-训练后自动 **FP32 navtest** 的入口为 `run_drivor_query_register_<版本>_train_eval.sh`，版本分别为 `single_gt`、`multigt`、`scorer_single_gt`、`scorer_multigt`。后两组在 Scorer 中融合轨迹与预测 registers。四组使用独立输出目录，完整命令、配置和网络结构见 [普通 Transformer queries](../../DRIVOR_QUERY_REGISTER.md)。
+训练后自动 **FP32 navtest** 的入口为 `run_drivor_query_register_<版本>_train_eval.sh`，版本分别为 `single_gt`、`multigt`、`scorer_single_gt`、`scorer_multigt`。后两组在 Scorer 中融合轨迹与预测 registers。四组使用独立输出目录，完整命令、配置和网络结构见 [普通 Transformer queries](../../project_docs/DRIVOR_QUERY_REGISTER.md)。
 
 ## 新增：DINOv3-L Action-DiT 未来 registers 与 EMA teacher
 
 当前视觉基座仍冻结、Q/V LoRA rank32 可训练。每条候选生成 8 个轨迹点和 8×4 个原生 DINOv3 register 特征；Action 不能读 Register，Register 可以读 Action。所有 64 份 Action/Register 加噪基准来自原始 human GT/真实未来帧；各 GT 选择最近轨迹后，以同 batch、同候选索引的 registers 对齐对应 Cosmos 视频。
 
-三个训练后自动 FP32 测试入口统一为 `run_drivor_action_dit_dinov3_vitl_register_train_eval.sh register|register_scorer|register_staged`。第三版默认 Stage1=5、Stage2=25 epochs。完整结构、loss、EMA、阶段切换和 DLC 命令见 [未来 register 说明](../../DRIVOR_ACTION_DIT_DINOV3_REGISTERS.md)。
+三个训练后自动 FP32 测试入口统一为 `run_drivor_action_dit_dinov3_vitl_register_train_eval.sh register|register_scorer|register_staged`。第三版默认 Stage1=5、Stage2=25 epochs。完整结构、loss、EMA、阶段切换和 DLC 命令见 [未来 register 说明](../../project_docs/DRIVOR_ACTION_DIT_DINOV3_REGISTERS.md)。
 
-register Scorer 的单 human GT 对照使用同一训练后测试入口，参数为 `register_scorer_single_gt`；完整命令见 [单 GT 对照](../../DRIVOR_ACTION_DIT_REGISTER_SINGLE_GT.md)。仍输出和评分64条轨迹，每条配32个未来 registers。
+register Scorer 的单 human GT 对照使用同一训练后测试入口，参数为 `register_scorer_single_gt`；完整命令见 [单 GT 对照](../../project_docs/DRIVOR_ACTION_DIT_REGISTER_SINGLE_GT.md)。仍输出和评分64条轨迹，每条配32个未来 registers。
 
-pseudo-expert v MSE 的两个联合 register 版本也使用该入口，参数分别为 `pseudo_expert_vmse_register` / `pseudo_expert_vmse_register_scorer`。两版默认 `L_multiGT_v + 0.5 L_PE_v + L_register_v + L_score`；配套视频只对应原 top4 GT。完整训练、FP32 测试命令见 [pseudo-expert + registers](../../DRIVOR_ACTION_DIT_PSEUDO_EXPERT_VMSE_REGISTERS.md)。
+pseudo-expert v MSE 的两个联合 register 版本也使用该入口，参数分别为 `pseudo_expert_vmse_register` / `pseudo_expert_vmse_register_scorer`。两版默认 `L_multiGT_v + 0.5 L_PE_v + L_register_v + L_score`；配套视频只对应原 top4 GT。完整训练、FP32 测试命令见 [pseudo-expert + registers](../../project_docs/DRIVOR_ACTION_DIT_PSEUDO_EXPERT_VMSE_REGISTERS.md)。
 
 ## 新增：DINOv3-L Action-DiT 的 GT 对照实验
 
 基于现有 DINOv3-L Action-DiT 配置，增加原 top4＋poor4、原始 human 单 GT、human＋长 GT 三组监督。训练成功后自动 FP32 navtest 的入口为 `run_drivor_action_dit_dinov3_vitl_gt_train_eval.sh`，版本参数分别是 `multigt_poor`、`single_gt`、`single_gt_long`。
 
-三组均保持 8 机×8 卡、总 batch 64，图像与 Scorer 架构不变。完整命令及 loss 说明见 [GT 对照实验](../../DRIVOR_ACTION_DIT_DINOV3_GT_VARIANTS.md)。
+三组均保持 8 机×8 卡、总 batch 64，图像与 Scorer 架构不变。完整命令及 loss 说明见 [GT 对照实验](../../project_docs/DRIVOR_ACTION_DIT_DINOV3_GT_VARIANTS.md)。
 
 ## 新增：DINOv3-L Action-DiT 多 GT 的两个独立辅助 loss 实验
 
-新增的 pseudo-expert v MSE 对照使用 `run_drivor_action_dit_dinov3_vitl_pseudo_expert_vmse_training.sh`；训练后自动 FP32 测试使用 `run_drivor_action_dit_dinov3_vitl_aux_train_eval.sh pseudo_expert_vmse`。它复用原 multi-GT 的归一化、时间权重、sigma 下界和最近邻 v MSE，原 L1 脚本不变。完整命令见 [pseudo-expert v MSE](../../DRIVOR_ACTION_DIT_PSEUDO_EXPERT_VMSE.md)。
+新增的 pseudo-expert v MSE 对照使用 `run_drivor_action_dit_dinov3_vitl_pseudo_expert_vmse_training.sh`；训练后自动 FP32 测试使用 `run_drivor_action_dit_dinov3_vitl_aux_train_eval.sh pseudo_expert_vmse`。它复用原 multi-GT 的归一化、时间权重、sigma 下界和最近邻 v MSE，原 L1 脚本不变。完整命令见 [pseudo-expert v MSE](../../project_docs/DRIVOR_ACTION_DIT_PSEUDO_EXPERT_VMSE.md)。
 
 基于已训练的 `training_drivoR_action_dit_dinov3_vitl_navtrain_multigt` 配置，分别只加 Bank loss 或 pseudo-expert coverage。两个启动脚本各提交一个 DLC 8 机×8 卡任务；默认保持当前单前视原生 patches、原多 GT 等权最近邻 v loss、一次训练 DiT 前向和原预训练初始化。数据缓存已准备完成。
 
-两个 `*_training.sh` 只训练；需要训完自动测试时，使用 `run_drivor_action_dit_dinov3_vitl_aux_train_eval.sh bank` 或 `run_drivor_action_dit_dinov3_vitl_aux_train_eval.sh pseudo_expert`，训练成功后节点 0 自动用本次 `last.ckpt` 进行 FP32 navtest。完整命令、loss、梯度边界见 [两个辅助 loss 实验](../../DRIVOR_ACTION_DIT_DINOV3_AUXILIARY.md)。
+两个 `*_training.sh` 只训练；需要训完自动测试时，使用 `run_drivor_action_dit_dinov3_vitl_aux_train_eval.sh bank` 或 `run_drivor_action_dit_dinov3_vitl_aux_train_eval.sh pseudo_expert`，训练成功后节点 0 自动用本次 `last.ckpt` 进行 FP32 navtest。完整命令、loss、梯度边界见 [两个辅助 loss 实验](../../project_docs/DRIVOR_ACTION_DIT_DINOV3_AUXILIARY.md)。
 
 ## 新增：DrivoR + CLOVER pseudo-expert coverage
 
@@ -125,13 +125,13 @@ bash DrivoR/scripts/training/run_drivor_pseudo_expert_training.sh \
   runtime.console_log_interval=25
 ```
 
-8 机 × 8 卡，总 batch 64。同一个任务训完自动测试时，将入口换成 `run_drivor_pseudo_expert_train_eval.sh`；仅节点 0 在训练成功后评测本次 run 的 `last.ckpt`。独立测试入口为 `scripts/evaluation/run_drivor_pseudo_expert_evaluation.sh <checkpoint>`。训练保持 BF16，两种测试入口均默认 FP32（`32-true`）。数据来源、选择规则、loss、缓存重建及完整命令见 [DrivoR + pseudo-expert 说明](../../DRIVOR_PSEUDO_EXPERT.md)。
+8 机 × 8 卡，总 batch 64。同一个任务训完自动测试时，将入口换成 `run_drivor_pseudo_expert_train_eval.sh`；仅节点 0 在训练成功后评测本次 run 的 `last.ckpt`。独立测试入口为 `scripts/evaluation/run_drivor_pseudo_expert_evaluation.sh <checkpoint>`。训练保持 BF16，两种测试入口均默认 FP32（`32-true`）。数据来源、选择规则、loss、缓存重建及完整命令见 [DrivoR + pseudo-expert 说明](../../project_docs/DRIVOR_PSEUDO_EXPERT.md)。
 
 ## 新增：原版 DrivoR 的四组 World4Scorer / V-JEPA 实验
 
 这些入口使用原版 DrivoR 轨迹生成器。第1组仅增加CLOVER候选Bank监督；第2组包含V-JEPA2和2.1两个单前视骨干；第3、4组增加独立未来预测器。未来分支只处理与GT匹配的预测proposal，当前场景K/V直接detach，轨迹路径正常反传。第4组最近邻匹配允许不同GT选中同一proposal，不使用匈牙利或human/其他GT的不同权重。
 
-完整配置、Bank来源、8时刻抽帧、梯度边界和五条DLC命令见 [四组实验说明](../../DRIVOR_WORLD4SCORER_VARIANTS.md)。例如第4组的一条命令完成未来特征准备、训练及主节点测试：
+完整配置、Bank来源、8时刻抽帧、梯度边界和五条DLC命令见 [四组实验说明](../../project_docs/DRIVOR_WORLD4SCORER_VARIANTS.md)。例如第4组的一条命令完成未来特征准备、训练及主节点测试：
 
 ```bash
 cd /cpfs29jb/data/zhaozc/project/drive_future
@@ -155,7 +155,7 @@ bash DrivoR/scripts/training/run_drivor_action_dit_vjepa2_1_vitl_training.sh \
   runtime.console_log_interval=25
 ```
 
-默认沿用有效 GT 等权平均、一次 DiT 训练前向和 10 步 Euler 推理。`DRIVOR_SCENE_QUERIES=16` 开启每视角 16 queries，相机仍由配置独立控制。权重路径、架构、四视角及训练后自动测试的命令见 [V-JEPA 2.1 说明](../../DRIVOR_ACTION_DIT_VJEPA2_1.md)。
+默认沿用有效 GT 等权平均、一次 DiT 训练前向和 10 步 Euler 推理。`DRIVOR_SCENE_QUERIES=16` 开启每视角 16 queries，相机仍由配置独立控制。权重路径、架构、四视角及训练后自动测试的命令见 [V-JEPA 2.1 说明](../../project_docs/DRIVOR_ACTION_DIT_VJEPA2_1.md)。
 
 ## 新增：V-JEPA 2 ViT-L
 
@@ -171,7 +171,7 @@ bash DrivoR/scripts/training/run_drivor_action_dit_vjepa2_vitl_training.sh \
   runtime.console_log_interval=25
 ```
 
-默认单前视、有效 GT 等权平均，Action-DiT 仍训练一次前向，Scorer 和其余配方沿用。`DRIVOR_SCENE_QUERIES=16` 开启每视角 16 个 query；四视角再追加 `'agent.config.cam_b0=[3]' 'agent.config.cam_l0=[3]' 'agent.config.cam_r0=[3]'` 并换独立实验名。完整架构、配置、训练后自动测试命令和双卡 smoke 记录见 [V-JEPA 2 说明](../../DRIVOR_ACTION_DIT_VJEPA2.md)。
+默认单前视、有效 GT 等权平均，Action-DiT 仍训练一次前向，Scorer 和其余配方沿用。`DRIVOR_SCENE_QUERIES=16` 开启每视角 16 个 query；四视角再追加 `'agent.config.cam_b0=[3]' 'agent.config.cam_l0=[3]' 'agent.config.cam_r0=[3]'` 并换独立实验名。完整架构、配置、训练后自动测试命令和双卡 smoke 记录见 [V-JEPA 2 说明](../../project_docs/DRIVOR_ACTION_DIT_VJEPA2.md)。
 
 ## 新增：DINOv3 ViT-S / ViT-L
 
@@ -203,9 +203,9 @@ bash DrivoR/scripts/training/run_drivor_action_dit_dinov3_vitl_training.sh \
 
 `DRIVOR_SCENE_QUERIES=16` 开启每视角 16 个查询；如需四视图，再追加 `'agent.config.cam_b0=[3]' 'agent.config.cam_l0=[3]' 'agent.config.cam_r0=[3]'`，并使用独立 run ID / 实验名。只打开 query 开关时仍是单前视。
 
-两份 DINOv3 配置均设置 `image_size: [1152, 672]`（W,H），数据侧直接 resize 到 672×1152，骨干不做 padding，得到 3024 个 patch；二维 RoPE 按实际网格生成。权重来源、冻结范围、query 模式完整命令及验证见 [DINOv3 说明](../../DRIVOR_ACTION_DIT_DINOV3.md)。
+两份 DINOv3 配置均设置 `image_size: [1152, 672]`（W,H），数据侧直接 resize 到 672×1152，骨干不做 padding，得到 3024 个 patch；二维 RoPE 按实际网格生成。权重来源、冻结范围、query 模式完整命令及验证见 [DINOv3 说明](../../project_docs/DRIVOR_ACTION_DIT_DINOV3.md)。
 
-DINOv3 S/L 的“训练成功后主节点自动测试”完整 DLC 命令见 [DINOv3 说明第 6 节](../../DRIVOR_ACTION_DIT_DINOV3.md#6-训练成功后自动测试-navtest)，同一模板只需切换 `vits` / `vitl`。测试使用对应的 DINOv3 agent、单前视、每卡 batch 1 和 CPU 进程池。
+DINOv3 S/L 的“训练成功后主节点自动测试”完整 DLC 命令见 [DINOv3 说明第 6 节](../../project_docs/DRIVOR_ACTION_DIT_DINOV3.md#6-训练成功后自动测试-navtest)，同一模板只需切换 `vits` / `vitl`。测试使用对应的 DINOv3 agent、单前视、每卡 batch 1 和 CPU 进程池。
 
 ## 新增：Action-DiT 的 human / 非 human GT 权重
 
@@ -225,7 +225,7 @@ bash DrivoR/scripts/training/run_drivor_action_dit_multigt_weighted_training.sh 
 
 非 human 组的平均 loss 权重可在末尾覆盖，例如 `agent.config.multi_gt.other_weight=0.2`。有 3 条非 human GT 时，默认每条的系数为 `0.5/3`，human 系数为 `1.0`。
 
-多视图新入口为 `run_drivor_action_dit_multiview_multigt_weighted_training.sh`。两种配置、完整命令与缓存说明见 [Action-DiT 加权多 GT](../../DRIVOR_ACTION_DIT_MULTI_GT_WEIGHTED.md)。原等权和匈牙利入口保持原行为，使用新的 weighted 入口才启用该配方。
+多视图新入口为 `run_drivor_action_dit_multiview_multigt_weighted_training.sh`。两种配置、完整命令与缓存说明见 [Action-DiT 加权多 GT](../../project_docs/DRIVOR_ACTION_DIT_MULTI_GT_WEIGHTED.md)。原等权和匈牙利入口保持原行为，使用新的 weighted 入口才启用该配方。
 
 ## 新增：匈牙利一对一匹配，按有效 GT 数平均
 
@@ -259,7 +259,7 @@ fi
 
 训练后的测试只在 DLC 主节点运行，使用该节点 8 卡和 CPU 进程池。checkpoint 路径对应新建 run 的 `version_0`；更换实验目录或 version 时同步调整。
 
-两个 Action-DiT 匈牙利入口及其完整 DLC 命令见[匈牙利多 GT 说明](../../DRIVOR_MULTI_GT_HUNGARIAN.md)。它们保持单次 64 候选 X-prediction 训练、原始 human GT 加噪、相同初始化与 10 步 Euler 推理。旧的最近邻和加权入口保持原行为，实验目录彼此独立。
+两个 Action-DiT 匈牙利入口及其完整 DLC 命令见[匈牙利多 GT 说明](../../project_docs/DRIVOR_MULTI_GT_HUNGARIAN.md)。它们保持单次 64 候选 X-prediction 训练、原始 human GT 加噪、相同初始化与 10 步 Euler 推理。旧的最近邻和加权入口保持原行为，实验目录彼此独立。
 
 ## 新增：使用有效多 GT 监督
 
@@ -334,7 +334,7 @@ bash DrivoR/scripts/training/run_drivor_action_dit_multiview_multigt_training.sh
 
 旧的三个入口保持原监督方式。新入口仍使用 8×8 卡、global batch 64 和已有的性能设置；实验目录单独命名。可用 `DRIVOR_MULTI_GT_ROOT` 覆盖 GT 路径。缺少某场景的导出 GT 时，默认退回原始单 GT 并记录 `multi_gt_fallback_fraction`；需要严格覆盖时追加 `agent.config.multi_gt.missing_policy=error`。
 
-配置、X→V loss 公式、缓存和 checkpoint 兼容性见[多 GT 详细说明](../../DRIVOR_MULTI_GT.md)。新脚本在下一次启动时生效。
+配置、X→V loss 公式、缓存和 checkpoint 兼容性见[多 GT 详细说明](../../project_docs/DRIVOR_MULTI_GT.md)。新脚本在下一次启动时生效。
 
 ## 1. 接续现有两个 multinode 任务
 
@@ -415,7 +415,7 @@ bash DrivoR/scripts/training/run_drivor_action_dit_multiview_training.sh \
   runtime.console_log_interval=25
 ```
 
-新配置为 `drivoR_action_dit_multiview.yaml`，下游视觉特征是 `4×16=64` 个 256 维 tokens，不是四路完整 patches。详见[多视图变体说明](../../DRIVOR_ACTION_DIT_MULTIVIEW.md)。完整续训使用该新变体自己的 checkpoint。
+新配置为 `drivoR_action_dit_multiview.yaml`，下游视觉特征是 `4×16=64` 个 256 维 tokens，不是四路完整 patches。详见[多视图变体说明](../../project_docs/DRIVOR_ACTION_DIT_MULTIVIEW.md)。完整续训使用该新变体自己的 checkpoint。
 
 性能参数已内置在脚本中，不需要额外传 `gpu=true`、Ray 参数或训练采样步数。`num_inference_steps=10` 只控制 Action-DiT 验证/推理；单次训练前向由当前 agent 实现。
 
@@ -587,7 +587,7 @@ cd /cpfs29jb/data/zhaozc/project/drive_future
 bash DrivoR/scripts/training/run_drivor_action_dit_training.sh
 ```
 
-该脚本复用上述多机启动、环境、数据和 OSS 设置，默认每卡 batch 1、累积 1、`bf16-mixed`。Action-DiT 配置只启用当前前视 `cam_f0=[3]`，其余相机均为空。Action-DiT 和 Scorer 的 K/V 都是同一张前视图的 3,936 个原生 DINOv2 patch 特征。模型使用 64 份独立噪声、普通/长 GT 各自的 best-of-64 v loss，以及 10 步 X→V Euler 推理。具体权重加载、归一化和训练参数见 [Action-DiT 说明](../../DRIVOR_ACTION_DIT.md)。
+该脚本复用上述多机启动、环境、数据和 OSS 设置，默认每卡 batch 1、累积 1、`bf16-mixed`。Action-DiT 配置只启用当前前视 `cam_f0=[3]`，其余相机均为空。Action-DiT 和 Scorer 的 K/V 都是同一张前视图的 3,936 个原生 DINOv2 patch 特征。模型使用 64 份独立噪声、普通/长 GT 各自的 best-of-64 v loss，以及 10 步 X→V Euler 推理。具体权重加载、归一化和训练参数见 [Action-DiT 说明](../../project_docs/DRIVOR_ACTION_DIT.md)。
 
 训练通过 `forward_train(features, targets)` 将两组插值拼为 128 条，只做一次 DiT 前向。普通 GT 分支的 64 条 X-prediction 直接反归一化、detach 后送 Scorer；长 GT 分支继续参与原有 v loss。`compute_loss` 复用本次前向的 flow loss，不再执行采样或额外 DiT 前向。验证/推理仍为 10 步 Euler；`num_inference_steps` 只控制这两个阶段。
 
@@ -614,4 +614,4 @@ PYTHONPATH="DrivoR:DrivoR/nuplan-devkit" \
 
 7组分别为Proposal 16/32/128、未来4秒1Hz/2秒2Hz、H＋D2/H＋D4，均继承全量navtrain预训练A28。动作始终4秒2Hz、8个pose；两组4帧未来分支各预测16个原生Register并送Scorer。训练及正式测试固定seed2。
 
-启动入口：`bash /cpfs29jb/data/zhaozc/project/drive_future/DrivoR/scripts/training/run_drivor_a28_count_time_train_eval.sh <1..7>`，8节点×8卡，每节点执行同一命令。完整配置表与七条命令见[现有配置说明第15节](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/DRIVOR_ACTION_DIT_METHOD17_GAPFILL.md#15-a28-proposal数未来时间网格与diverse轨迹数消融2026-11-09)。已按指定顺序续接到`dlc1aktix72nfi39`、`dlc16mhamjyg8qtw`、`dlcsbo8i3ld3ajoc`、`dlc18onp57b25zc1`，全部32节点核对通过。前三个DLC各串行两组；最后一个的D4接在原冻结未来ViT复跑之后。Proposal数量及未来时间/Scorer维度的训测配置已逐组核对。
+启动入口：`bash /cpfs29jb/data/zhaozc/project/drive_future/DrivoR/scripts/training/run_drivor_a28_count_time_train_eval.sh <1..7>`，8节点×8卡，每节点执行同一命令。完整配置表与七条命令见[现有配置说明第15节](/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/project_docs/DRIVOR_ACTION_DIT_METHOD17_GAPFILL.md#15-a28-proposal数未来时间网格与diverse轨迹数消融2026-11-09)。已按指定顺序续接到`dlc1aktix72nfi39`、`dlc16mhamjyg8qtw`、`dlcsbo8i3ld3ajoc`、`dlc18onp57b25zc1`，全部32节点核对通过。前三个DLC各串行两组；最后一个的D4接在原冻结未来ViT复跑之后。Proposal数量及未来时间/Scorer维度的训测配置已逐组核对。

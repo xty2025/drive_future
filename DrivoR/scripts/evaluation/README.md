@@ -1,26 +1,26 @@
 # 已训练 Action-DiT 的 navtest 评测
 
-普通 Transformer 的三组 GT 对照使用 `run_drivor_query_gt_evaluation.sh <single_gt_long|single_gt_long_register|human_diverse8_l1> <checkpoint>`，固定 FP32；所选配置决定是否构造未来分支，推理无需未来 RGB 或 GT 数据。训练和自动测试命令见 [三个 GT 对照](../../DRIVOR_QUERY_GT_BASELINES.md)。
+普通 Transformer 的三组 GT 对照使用 `run_drivor_query_gt_evaluation.sh <single_gt_long|single_gt_long_register|human_diverse8_l1> <checkpoint>`，固定 FP32；所选配置决定是否构造未来分支，推理无需未来 RGB 或 GT 数据。训练和自动测试命令见 [三个 GT 对照](../../project_docs/DRIVOR_QUERY_GT_BASELINES.md)。
 
-`human_xl1_diverse8_l1` / `single_gt_long_xl1` 只替换训练轨迹 loss，测试沿用普通 DINOv3-L Action-DiT 网络和 10 步 Euler。两组独立 `*_train_eval.sh` 自动进行 FP32 navtest，命令见 [Action-DiT X L1](../../DRIVOR_ACTION_DIT_X_L1.md)。
+`human_xl1_diverse8_l1` / `single_gt_long_xl1` 只替换训练轨迹 loss，测试沿用普通 DINOv3-L Action-DiT 网络和 10 步 Euler。两组独立 `*_train_eval.sh` 自动进行 FP32 navtest，命令见 [Action-DiT X L1](../../project_docs/DRIVOR_ACTION_DIT_X_L1.md)。
 
-普通 Transformer Action/Future queries 使用 [run_drivor_query_register_evaluation.sh](run_drivor_query_register_evaluation.sh) 加完整 checkpoint 路径，固定 FP32。融合 Scorer 的 checkpoint 需追加 `agent.config.future_register.scorer.enabled=true`。四个训练后自动测试入口已分别选择对应的 Scorer 配置；完整命令见 [普通 Transformer queries](../../DRIVOR_QUERY_REGISTER.md)。
+普通 Transformer Action/Future queries 使用 [run_drivor_query_register_evaluation.sh](run_drivor_query_register_evaluation.sh) 加完整 checkpoint 路径，固定 FP32。融合 Scorer 的 checkpoint 需追加 `agent.config.future_register.scorer.enabled=true`。四个训练后自动测试入口已分别选择对应的 Scorer 配置；完整命令见 [普通 Transformer queries](../../project_docs/DRIVOR_QUERY_REGISTER.md)。
 
-新的 `human_diverse8_l1` / `human_diverse8_vmse` 只改变训练监督，测试使用普通DINOv3-L Action-DiT结构。训练后自动FP32 navtest命令见 [human + diverse8](../../DRIVOR_ACTION_DIT_HUMAN_DIVERSE8.md)。
+新的 `human_diverse8_l1` / `human_diverse8_vmse` 只改变训练监督，测试使用普通DINOv3-L Action-DiT结构。训练后自动FP32 navtest命令见 [human + diverse8](../../project_docs/DRIVOR_ACTION_DIT_HUMAN_DIVERSE8.md)。
 
-新的 DINOv3-L Action/Register 联合去噪模型使用 `run_drivor_action_dit_dinov3_vitl_register_evaluation.sh <register|register_scorer|register_staged> <checkpoint>`，默认 FP32、每卡 batch1、32 个 CPU 评分进程。三个训练后自动测试命令见 [未来 register 说明](../../DRIVOR_ACTION_DIT_DINOV3_REGISTERS.md)。
+新的 DINOv3-L Action/Register 联合去噪模型使用 `run_drivor_action_dit_dinov3_vitl_register_evaluation.sh <register|register_scorer|register_staged> <checkpoint>`，默认 FP32、每卡 batch1、32 个 CPU 评分进程。三个训练后自动测试命令见 [未来 register 说明](../../project_docs/DRIVOR_ACTION_DIT_DINOV3_REGISTERS.md)。
 
-其单 human GT 对照使用参数 `register_scorer_single_gt`，测试模型结构仍为 register Scorer、默认 FP32。训练与自动测试命令见 [单 GT 对照](../../DRIVOR_ACTION_DIT_REGISTER_SINGLE_GT.md)。
+其单 human GT 对照使用参数 `register_scorer_single_gt`，测试模型结构仍为 register Scorer、默认 FP32。训练与自动测试命令见 [单 GT 对照](../../project_docs/DRIVOR_ACTION_DIT_REGISTER_SINGLE_GT.md)。
 
-pseudo-expert v MSE + registers 两版使用同一测试脚本，第一个参数分别为 `pseudo_expert_vmse_register` / `pseudo_expert_vmse_register_scorer`，第二个参数为完整 checkpoint，默认 FP32。测试只恢复模型，无需 pseudo-expert 或未来帧数据；完整命令见 [pseudo-expert + registers](../../DRIVOR_ACTION_DIT_PSEUDO_EXPERT_VMSE_REGISTERS.md)。
+pseudo-expert v MSE + registers 两版使用同一测试脚本，第一个参数分别为 `pseudo_expert_vmse_register` / `pseudo_expert_vmse_register_scorer`，第二个参数为完整 checkpoint，默认 FP32。测试只恢复模型，无需 pseudo-expert 或未来帧数据；完整命令见 [pseudo-expert + registers](../../project_docs/DRIVOR_ACTION_DIT_PSEUDO_EXPERT_VMSE_REGISTERS.md)。
 
-DrivoR + CLOVER pseudo-expert coverage 使用 [run_drivor_pseudo_expert_evaluation.sh](run_drivor_pseudo_expert_evaluation.sh) 加完整 checkpoint 路径，内部使用原 `drivoR` 模型、FP32（`32-true`）、每卡 batch 1 和 32 个 CPU 评分进程；训练后自动测试同样默认 FP32。单独测试及训练后自动测试命令见 [pseudo-expert 说明](../../DRIVOR_PSEUDO_EXPERT.md#4-pai-dlc-启动命令)。
+DrivoR + CLOVER pseudo-expert coverage 使用 [run_drivor_pseudo_expert_evaluation.sh](run_drivor_pseudo_expert_evaluation.sh) 加完整 checkpoint 路径，内部使用原 `drivoR` 模型、FP32（`32-true`）、每卡 batch 1 和 32 个 CPU 评分进程；训练后自动测试同样默认 FP32。单独测试及训练后自动测试命令见 [pseudo-expert 说明](../../project_docs/DRIVOR_PSEUDO_EXPERT.md#4-pai-dlc-启动命令)。
 
-DINOv3 和 V-JEPA 2 使用各自的 agent 配置。对应的“训练成功后自动测试”命令见 [DINOv3 说明](../../DRIVOR_ACTION_DIT_DINOV3.md#6-训练成功后自动测试-navtest)和 [V-JEPA 2 说明](../../DRIVOR_ACTION_DIT_VJEPA2.md#训练成功后自动测试-navtest)。下面默认脚本对应原有 DINOv2 checkpoint。
+DINOv3 和 V-JEPA 2 使用各自的 agent 配置。对应的“训练成功后自动测试”命令见 [DINOv3 说明](../../project_docs/DRIVOR_ACTION_DIT_DINOV3.md#6-训练成功后自动测试-navtest)和 [V-JEPA 2 说明](../../project_docs/DRIVOR_ACTION_DIT_VJEPA2.md#训练成功后自动测试-navtest)。下面默认脚本对应原有 DINOv2 checkpoint。
 
-V-JEPA 2.1 使用 `agent=drivoR_action_dit_vjepa2_1_vitl`，完整训练后测试命令见 [V-JEPA 2.1 说明](../../DRIVOR_ACTION_DIT_VJEPA2_1.md#训练成功后自动测试-navtest)。
+V-JEPA 2.1 使用 `agent=drivoR_action_dit_vjepa2_1_vitl`，完整训练后测试命令见 [V-JEPA 2.1 说明](../../project_docs/DRIVOR_ACTION_DIT_VJEPA2_1.md#训练成功后自动测试-navtest)。
 
-原版 DrivoR 的 Bank / V-JEPA / 独立未来分支实验使用 [run_drivor_world_evaluation.sh](run_drivor_world_evaluation.sh)，第一个参数选择 `bank`、`vjepa2_vitl`、`vjepa2_1_vitl`、`vjepa2_world` 或 `vjepa2_world_multigt`，第二个参数是完整训练checkpoint。配置与训练后自动测试见[四组实验说明](../../DRIVOR_WORLD4SCORER_VARIANTS.md)。
+原版 DrivoR 的 Bank / V-JEPA / 独立未来分支实验使用 [run_drivor_world_evaluation.sh](run_drivor_world_evaluation.sh)，第一个参数选择 `bank`、`vjepa2_vitl`、`vjepa2_1_vitl`、`vjepa2_world` 或 `vjepa2_world_multigt`，第二个参数是完整训练checkpoint。配置与训练后自动测试见[四组实验说明](../../project_docs/DRIVOR_WORLD4SCORER_VARIANTS.md)。
 
 入口：[run_drivor_action_dit_trained_nav1_evaluation.sh](run_drivor_action_dit_trained_nav1_evaluation.sh)。默认评测指定的完整训练权重：
 
@@ -92,4 +92,4 @@ bash DrivoR/scripts/evaluation/run_drivor_action_dit_trained_nav1_evaluation.sh 
 
 这里固定的是同一场景的Action/Register采样噪声，而不是对每个场景重复使用同一组噪声；场景seed由`(2 + int(scene_token, 16)) mod 2**64`得到。独立手工评测如需做多seed对照，仍可在共用评测命令末尾显式指定`seed=N`。
 
-[完整说明、4个启动命令及任务JSON](../../DRIVOR_SEED2_RETEST.md)。
+[完整说明、4个启动命令及任务JSON](../../project_docs/DRIVOR_SEED2_RETEST.md)。
