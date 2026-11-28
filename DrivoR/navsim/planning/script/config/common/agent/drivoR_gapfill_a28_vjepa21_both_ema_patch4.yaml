@@ -1,0 +1,19 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+config:
+  image_backbone:
+    family: vjepa2_1
+    model_name: vjepa2_1_vit_large_384
+    model_weights: ${oc.env:DRIVOR_VJEPA2_1_VITL_WEIGHTS,/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/weights/vjepa2_1/vitl/ema_encoder.safetensors}
+    use_lora: true
+    lora_rank: 32
+    finetune: false
+    gradient_checkpointing: true
+  future_register:
+    target_kind: vjepa2_1_patches
+    teacher_mode: ema
+    image_size: [384, 384]
+    pooling_grid: [2, 2]
+    teacher_batch_size: 32

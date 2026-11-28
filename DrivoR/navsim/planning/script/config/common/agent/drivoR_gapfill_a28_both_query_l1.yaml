@@ -1,0 +1,10 @@
+defaults:
+  - drivoR_gapfill_a28_register_query_l1
+  - _self_
+
+# Both branches predict from learned queries: one forward, no train/eval noise.
+config:
+  future_register:
+    alignment:
+      action: query
+      register: query

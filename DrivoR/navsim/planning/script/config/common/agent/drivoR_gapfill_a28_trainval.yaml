@@ -1,0 +1,5 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Identical current-code A28 agent; the training entry selects train+val union.

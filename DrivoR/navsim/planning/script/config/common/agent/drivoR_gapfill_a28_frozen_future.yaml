@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Freeze only the future native-register ViT; current DINOv3 Q/V LoRA remains trainable.
+config:
+  future_register:
+    teacher_mode: frozen

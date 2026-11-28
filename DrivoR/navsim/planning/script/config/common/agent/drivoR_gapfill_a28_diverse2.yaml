@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Keep the source D8 slot layout; supervise its first two valid original slots.
+# Human remains separate; both selected trajectories keep their paired videos.
+config:
+  pseudo_expert:
+    supervision_top_k: 2

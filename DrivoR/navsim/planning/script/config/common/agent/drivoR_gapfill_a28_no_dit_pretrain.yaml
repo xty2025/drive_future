@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_a28_repeat
+  - _self_
+
+# Full-navtrain A28: randomize only ActionDiT initialization.
+config:
+  action_dit:
+    pretrained_path: null

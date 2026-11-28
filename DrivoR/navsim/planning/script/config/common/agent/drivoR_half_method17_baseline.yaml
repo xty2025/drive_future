@@ -1,0 +1,13 @@
+defaults:
+  - drivoR_half_a28_dit1024_24l_random_register_rope_reset
+  - _self_
+
+# Repeat historical modification 17 with the shared speed improvements.
+# Architecture, half split, GTs, resolution, losses and sampling are unchanged.
+config:
+  action_dit:
+    gradient_checkpointing: false
+    inference_kv_cache: true
+  future_register:
+    teacher_batch_size: 32
+    human_image_cache_root: ${oc.env:DRIVOR_HUMAN_FUTURE_CACHE_DIR,auto}

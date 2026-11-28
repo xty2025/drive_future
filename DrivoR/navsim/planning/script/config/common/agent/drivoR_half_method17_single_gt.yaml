@@ -1,0 +1,17 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+_target_: navsim.agents.drivoR_action_dit.x_l1.DrivoRActionDiTXL1Agent
+
+# Human physical X L1 only; use the existing action-only DiT and DrivoR scorer.
+config:
+  long_trajectory_additional_poses: 0
+  multi_gt:
+    enabled: false
+  pseudo_expert:
+    enabled: false
+  future_register:
+    enabled: false
+    scorer:
+      enabled: false

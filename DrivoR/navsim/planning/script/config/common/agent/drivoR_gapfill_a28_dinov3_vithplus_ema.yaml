@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_gapfill_a28_repeat
+  - _self_
+
+# The official DINOv3 Huge release is H+, with the native SwiGLU FFN.
+config:
+  image_backbone:
+    model_name: dinov3_vith16plus
+    model_weights: ${oc.env:DRIVOR_DINOV3_VITHPLUS_WEIGHTS,weights/dinov3/vith16plus/model.safetensors}

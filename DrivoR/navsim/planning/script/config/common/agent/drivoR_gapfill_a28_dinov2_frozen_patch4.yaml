@@ -1,0 +1,11 @@
+defaults:
+  - drivoR_gapfill_a28_dinov2_frozen
+  - _self_
+
+# Matched to pretrained A28 + original RoPE + frozen DINOv2 native-register
+# targets. Keep the same official reg4 encoder, but read only its native
+# patches and pool the spatial grid to four tokens for each future frame.
+config:
+  future_register:
+    target_kind: dinov2_patches
+    pooling_grid: [2, 2]

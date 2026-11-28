@@ -1,0 +1,21 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Use the actual SAM3 release trunk: width 1024, 32 layers, patch14.
+# Current and future copies use their own fixed-grid official RoPE buffers.
+config:
+  image_backbone:
+    family: sam3
+    model_name: sam3_official
+    model_weights: ${oc.env:DRIVOR_SAM3_WEIGHTS,/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/weights/sam3/official/sam3.pt}
+    use_lora: true
+    lora_rank: 32
+    finetune: false
+    gradient_checkpointing: true
+  future_register:
+    target_kind: sam3_patches
+    teacher_mode: ema
+    image_size: [384, 384]
+    pooling_grid: [2, 2]
+    teacher_batch_size: 32

@@ -1,0 +1,18 @@
+defaults:
+  - drivoR_gapfill_a28_repeat
+  - _self_
+
+# A28 with all 24x24 native DINOv3 patch features at each of eight future times.
+# At 384x384 / patch16, 24x24 -> 24x24 adaptive pooling is exactly the identity:
+# no spatial averaging, CLS/storage tokens, target projection or temporal pooling.
+# Keep the original A28 visibility, continuous RoPE, H+D8 losses and scorer fusion.
+config:
+  action_dit:
+    # The future sequence grows from 32 to 4608 tokens; recompute block activations.
+    gradient_checkpointing: true
+  future_register:
+    target_kind: dinov3_patches
+    teacher_mode: ema
+    image_size: [384, 384]
+    pooling_grid: [24, 24]
+    teacher_batch_size: 32

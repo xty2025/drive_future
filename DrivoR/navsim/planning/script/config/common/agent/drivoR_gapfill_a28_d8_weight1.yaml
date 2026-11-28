@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Only D8 trajectory L1 changes: L1(H) + 1.0 * L1(D8).
+# Keep the H+D8 future targets and the future/scorer loss weights unchanged.
+config:
+  pseudo_expert:
+    weight: 1.0

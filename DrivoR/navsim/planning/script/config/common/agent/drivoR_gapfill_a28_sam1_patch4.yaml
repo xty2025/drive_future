@@ -1,0 +1,15 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+config:
+  future_register:
+    target_kind: sam1_patches
+    teacher_mode: frozen
+    image_size: [384, 384]
+    pooling_grid: [2, 2]
+    teacher_batch_size: 32
+    teacher_backbone:
+      family: sam1
+      model_name: sam_vit_l
+      model_weights: ${oc.env:DRIVOR_SAM1_VITL_WEIGHTS,/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/weights/sam1/vitl/sam_vit_l_0b3195.pth}

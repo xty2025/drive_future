@@ -1,0 +1,20 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Full-navtrain A28 with the native Wan2.1-T2V-1.3B blocks/time weights.
+# Both Self/Cross Attention use 12 x 128 = 1536 projected channels.
+# DINO/Scorer stay 256 wide; trajectory I/O remains [x, y, heading].
+config:
+  action_dit:
+    hidden_dim: 1536
+    ffn_dim: 8960
+    freq_dim: 256
+    num_layers: 30
+    num_heads: 12
+    attn_head_dim: 128
+    eps: 0.000001
+    pretrained_format: wan21_native
+    pretrained_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.1-T2V-1.3B
+    forward_autocast_dtype: bf16
+    ema_after_lightning_step: true

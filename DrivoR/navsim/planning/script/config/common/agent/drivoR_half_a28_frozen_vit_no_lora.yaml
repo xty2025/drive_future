@@ -1,0 +1,14 @@
+defaults:
+  - drivoR_action_dit_dinov3_vitl_human_xl1_diverse8_l1_register_scorer
+  - _self_
+
+# Independent replacement for ablation 6: native pretrained ViT, no adapters.
+# Keep the original frozen_vit config for its existing checkpoints/results.
+config:
+  image_backbone:
+    use_lora: false
+    lora_rank: 0
+    finetune: false
+  future_register:
+    teacher_mode: shared
+    freeze_current_vit: true

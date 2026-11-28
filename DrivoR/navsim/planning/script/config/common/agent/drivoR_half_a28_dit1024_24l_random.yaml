@@ -1,0 +1,15 @@
+defaults:
+  - drivoR_action_dit_dinov3_vitl_human_xl1_diverse8_l1_register_scorer
+  - _self_
+
+# Independent A28 ablation. Q, K and V are each 16*64=1024 wide;
+# their combined width is 3072. Keep per-block visual cross-attention.
+config:
+  action_dit:
+    hidden_dim: 1024
+    ffn_dim: 4096
+    num_heads: 16
+    attn_head_dim: 64
+    num_layers: 24
+    gradient_checkpointing: false  # Full L smoke: ~16 GiB for model/AdamW/activations; avoid block recomputation.
+    pretrained_path: null

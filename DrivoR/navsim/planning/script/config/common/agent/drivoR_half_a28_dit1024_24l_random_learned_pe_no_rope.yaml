@@ -1,0 +1,12 @@
+defaults:
+  - drivoR_half_a28_dit1024_24l_random
+  - _self_
+
+# L-size random DiT; separate learned input PE, no Action/Register RoPE.
+config:
+  future_register:
+    token_order: action_first
+    attention_mode: register_reads_action
+    rope_mode: none
+    action_pe: learned
+

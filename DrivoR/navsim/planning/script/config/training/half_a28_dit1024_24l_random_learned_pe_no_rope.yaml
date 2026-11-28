@@ -1,0 +1,14 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - half_training_defaults
+  - override /agent: drivoR_half_a28_dit1024_24l_random_learned_pe_no_rope
+  - _self_
+
+experiment_name: training_drivoR_half_a28_dit1024_24l_random_learned_pe_no_rope
+agent:
+  scheduler_args:
+    dataset_size: 42555
+

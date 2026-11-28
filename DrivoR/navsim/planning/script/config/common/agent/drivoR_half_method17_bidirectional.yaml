@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# Only change self-attention visibility. Preserve [A8,R32] and separate RoPE.
+config:
+  future_register:
+    attention_mode: bidirectional

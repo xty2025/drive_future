@@ -1,0 +1,5 @@
+defaults:
+  - drivoR_gapfill_wan21_1p3b
+  - _self_
+
+# Independent repeat: retain native Wan2.1 DiT, current DINOv3 and EMA targets.

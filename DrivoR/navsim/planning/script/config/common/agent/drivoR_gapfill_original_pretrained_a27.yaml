@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Current A27: H/D8 future supervision; Register does not enter Scorer.
+config:
+  future_register:
+    scorer:
+      enabled: false

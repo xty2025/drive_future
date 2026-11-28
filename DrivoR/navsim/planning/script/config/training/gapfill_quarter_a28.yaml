@@ -1,0 +1,18 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - gapfill_defaults
+  - override /agent: drivoR_gapfill_original_pretrained_rope
+  - override /train_test_split: navtrain_quarter
+  - _self_
+
+# Same current-code A28 agent as half/full; only the training token list shrinks.
+experiment_name: training_drivoR_gapfill_quarter_a28
+runtime:
+  training_data_scope: navtrain_quarter
+  validation_is_training_subset: false
+agent:
+  scheduler_args:
+    dataset_size: 21278

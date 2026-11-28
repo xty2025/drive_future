@@ -1,0 +1,17 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - gapfill_defaults
+  - override /agent: drivoR_gapfill_a28_dino_patch576
+  - _self_
+
+experiment_name: training_drivoR_gapfill_a28_dino_patch576
+
+# Keep A28's 64-GPU/global-batch-64, 25-epoch, BF16 train / FP32 val protocol.
+# Limit queued scene payloads on each node; the full patch targets are built on GPU.
+dataloader:
+  params:
+    num_workers: 2
+    prefetch_factor: 1

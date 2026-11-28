@@ -1,0 +1,15 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+config:
+  future_register:
+    target_kind: sam3_patches
+    teacher_mode: frozen
+    image_size: [384, 384]
+    pooling_grid: [2, 2]
+    teacher_batch_size: 32
+    teacher_backbone:
+      family: sam3
+      model_name: sam3_official
+      model_weights: ${oc.env:DRIVOR_SAM3_WEIGHTS,/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/weights/sam3/official/sam3.pt}

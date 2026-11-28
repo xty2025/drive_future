@@ -1,0 +1,21 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_a29
+  - _self_
+
+# A28 single-human control: physical trajectory L1 and human future vMSE.
+# Predict future registers for auxiliary supervision; Scorer reads no registers.
+_target_: navsim.agents.drivoR_action_dit_register.agent.DrivoRActionRegisterAgent
+
+config:
+  long_trajectory_additional_poses: 0
+  multi_gt:
+    enabled: false
+    max_gt: 1
+  pseudo_expert:
+    enabled: false
+  future_register:
+    enabled: true
+    human_loss_type: l1
+    supervision_scope: human_only
+    scorer:
+      enabled: false

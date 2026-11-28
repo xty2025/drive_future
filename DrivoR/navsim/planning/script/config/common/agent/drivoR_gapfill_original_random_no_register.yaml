@@ -1,0 +1,17 @@
+defaults:
+  - drivoR_gapfill_original_random_rope
+  - _self_
+
+_target_: navsim.agents.drivoR_action_dit.x_l1.DrivoRActionDiTDiverseGTXL1Agent
+
+# Same original 256-wide random DiT and human + 0.5 diverse8 trajectory loss.
+# Remove the entire future prediction/loss path and its Scorer input.
+# The action-only DiT retains Action RoPE positions 0..7, without learned PE.
+config:
+  action_dit:
+    rope_mode: continuous
+    action_pe: none
+  future_register:
+    enabled: false
+    scorer:
+      enabled: false

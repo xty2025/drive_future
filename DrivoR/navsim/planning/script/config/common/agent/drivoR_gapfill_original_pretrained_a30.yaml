@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_a29
+  - _self_
+
+# Current A30: A29 plus all detached predicted Registers entering Scorer.
+config:
+  future_register:
+    scorer:
+      enabled: true

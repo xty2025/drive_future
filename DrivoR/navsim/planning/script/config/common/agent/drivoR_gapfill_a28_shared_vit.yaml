@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Read current DINOv3 weights under no_grad for future targets; current LoRA trains.
+config:
+  future_register:
+    teacher_mode: shared

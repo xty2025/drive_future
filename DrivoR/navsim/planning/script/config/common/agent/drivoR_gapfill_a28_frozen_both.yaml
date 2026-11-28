@@ -1,0 +1,14 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Load the original DINOv3 ViT without creating LoRA; freeze both ViT encoders.
+# Scene neck, ego encoder, pretrained Action-DiT and Scorer still train.
+config:
+  image_backbone:
+    use_lora: false
+    lora_rank: 0
+    finetune: false
+  future_register:
+    teacher_mode: frozen
+    freeze_current_vit: true

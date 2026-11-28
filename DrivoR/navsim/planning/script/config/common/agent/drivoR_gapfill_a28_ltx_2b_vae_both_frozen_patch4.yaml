@@ -1,0 +1,51 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Full native LTX-Video 2B v0.9.5, no layer selection or weight interpolation.
+# Current: 672x1152 -> 21x36x128, all 756 tokens through cross-attention.
+# Future: eight independent 384x384 images -> 12x12x128 -> pool 2x2.
+config:
+  image_backbone:
+    family: native_video_vae
+    model_name: ltx_video_2b_v095_vae
+    model_weights: /cpfs29jb/data/zhaozc/weight/Lightricks/LTX-Video/ltx-video-2b-v0.9.5.safetensors
+    use_lora: false
+    lora_rank: 0
+    finetune: false
+    gradient_checkpointing: false
+    vae:
+      family: ltx
+      source_root: /cpfs29jb/data/zhaozc/project/FastWam_re/src
+      checkpoint_path: /cpfs29jb/data/zhaozc/weight/Lightricks/LTX-Video/ltx-video-2b-v0.9.5.safetensors
+  action_dit:
+    backend: ltx
+    hidden_dim: 2048
+    ffn_dim: 8192
+    num_layers: 28
+    num_heads: 32
+    attn_head_dim: 64
+    pretrained_format: ltx_native
+    pretrained_path: /cpfs29jb/data/zhaozc/weight/Lightricks/LTX-Video/ltx-video-2b-v0.9.5.safetensors
+    native_model_path: /cpfs29jb/data/zhaozc/weight/Lightricks/LTX-Video/ltx-video-2b-v0.9.5.safetensors
+    native_source_root: /cpfs29jb/data/zhaozc/project/FastWam_re/src
+    gradient_checkpointing: true
+    forward_autocast_dtype: bf16
+    ema_after_lightning_step: true
+    # Native t = sigmoid(N(mu(40),1)), x_t=(1-t)*x0+t*N(0,I).
+    # The checkpoint's LinearQuadratic scheduler is used for inference.
+    train_shift: null
+    infer_shift: null
+    sigma_min: null
+  future_register:
+    generator_kind: native_video
+    target_kind: native_video_vae
+    teacher_mode: frozen
+    pooling_grid: [2, 2]
+    teacher_batch_size: 4
+    token_order: action_first
+    attention_mode: register_reads_action
+    vae:
+      family: ltx
+      source_root: /cpfs29jb/data/zhaozc/project/FastWam_re/src
+      checkpoint_path: /cpfs29jb/data/zhaozc/weight/Lightricks/LTX-Video/ltx-video-2b-v0.9.5.safetensors

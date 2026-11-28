@@ -1,0 +1,12 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# Keep Method17's 384x384 future images; change only the target feature type.
+# DINO grid H24 x W24 -> adaptive average pooling H2 x W2, four 1024-D targets.
+config:
+  future_register:
+    image_size: [384, 384]
+    frames_root: ${oc.env:DRIVOR_DIVERSE8_FRAMES_ROOT,${oc.env:NAVSIM_EXP_ROOT}/world4scorer_data/frames_diverse8}
+    target_kind: dinov3_patches
+    pooling_grid: [2, 2]

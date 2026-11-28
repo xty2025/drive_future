@@ -1,0 +1,11 @@
+defaults:
+  - drivoR_gapfill_a28_repeat
+  - _self_
+
+# The matching converted Wan2.2 checkpoint requires hidden=1024 and FFN=4096.
+# Preserve A28's 30 layers, 24x128 attention, continuous RoPE and task recipe.
+config:
+  action_dit:
+    hidden_dim: 1024
+    ffn_dim: 4096
+    pretrained_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/ActionDiT_linear_interp_Wan22_alphascale_1024hdim_3outdim.pt

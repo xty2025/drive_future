@@ -1,0 +1,9 @@
+defaults:
+  - drivoR_half_method17_baseline
+  - _self_
+
+# Pair each noisy action/register group with human or one valid D8 GT.
+# Every remainder goes to human. Output matching and losses stay unchanged.
+config:
+  future_register:
+    input_gt_assignment: balanced_human_diverse

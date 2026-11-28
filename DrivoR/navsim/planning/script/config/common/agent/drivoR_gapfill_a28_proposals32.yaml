@@ -1,0 +1,6 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+config:
+  proposal_num: 32

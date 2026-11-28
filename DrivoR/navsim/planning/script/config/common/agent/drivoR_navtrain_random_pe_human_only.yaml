@@ -1,0 +1,18 @@
+defaults:
+  - drivoR_navtrain_random_pe_register
+  - _self_
+
+_target_: navsim.agents.drivoR_action_dit.x_l1.DrivoRActionDiTXL1Agent
+
+# Experiment 4: no future branch/teacher or future input to the scorer.
+# Bare ActionDiT must retain experiment 1's learned PE and disabled RoPE.
+config:
+  action_dit:
+    rope_mode: none
+    action_pe: learned
+  pseudo_expert:
+    enabled: false
+  future_register:
+    enabled: false
+    scorer:
+      enabled: false

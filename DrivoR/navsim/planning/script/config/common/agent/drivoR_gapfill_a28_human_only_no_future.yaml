@@ -1,0 +1,16 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_a23
+  - _self_
+
+# A23 control: keep pretrained original Action-DiT and continuous RoPE,
+# but train only on the logged human trajectory, without D8 or future targets.
+# The single-GT agent avoids the diverse-GT reader and its loss diagnostics.
+_target_: navsim.agents.drivoR_action_dit.x_l1.DrivoRActionDiTXL1Agent
+
+config:
+  pseudo_expert:
+    enabled: false
+  future_register:
+    enabled: false
+    scorer:
+      enabled: false

@@ -1,0 +1,17 @@
+defaults:
+  - drivoR_navtrain_random_pe_dino_patch4
+  - _self_
+
+# Same current-frame DINOv3 + random original Action-DiT as the running
+# DINO patch4 baseline; only the future teacher stops tracking student EMA.
+config:
+  future_register:
+    target_kind: dinov3_patches
+    teacher_mode: frozen
+    image_size: [384, 384]
+    pooling_grid: [2, 2]
+    teacher_batch_size: 32
+    teacher_backbone:
+      family: dinov3
+      model_name: dinov3_vitl16
+      model_weights: ${oc.env:DRIVOR_DINOV3_VITL_WEIGHTS,/cpfs29jb/data/zhaozc/project/drive_future/DrivoR/weights/dinov3/vitl16/model.safetensors}

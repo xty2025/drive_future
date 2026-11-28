@@ -1,0 +1,11 @@
+defaults:
+  - drivoR_gapfill_original_random_rope
+  - _self_
+
+# Preserve the original random DiT, continuous A0..7/R8..39 RoPE, and complete
+# human/diverse8 EMA-register prediction and velocity loss. Only disable
+# predicted-register Scorer inputs and their projection/fusion layers.
+config:
+  future_register:
+    scorer:
+      enabled: false

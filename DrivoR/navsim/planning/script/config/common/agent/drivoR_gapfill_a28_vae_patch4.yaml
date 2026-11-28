@@ -1,0 +1,14 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Frozen official Wan2.2 VAE posterior means; encode each frame independently.
+# The same 2x2 pooled 48-channel latents are used for noise input and target.
+config:
+  future_register:
+    target_kind: wan_vae
+    teacher_mode: frozen
+    pooling_grid: [2, 2]
+    vae:
+      source_file: /cpfs29jb/data/zhaozc/project/FastWam_re/src/fastwam/models/wan22/wan_video_vae.py
+      checkpoint_path: /cpfs29jb/data/zhaozc/project/FastWam_re/checkpoints/Wan-AI/Wan2.2-TI2V-5B

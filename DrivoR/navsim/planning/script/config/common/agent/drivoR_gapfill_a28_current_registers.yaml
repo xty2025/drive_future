@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# A28: only replace current scene patches with the four native DINOv3 registers.
+# Future targets remain the EMA teacher's native registers, 8 frames x 4 tokens.
+config:
+  visual_feature_mode: native_registers

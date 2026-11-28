@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Per frame: mean(native registers 0,1), mean(native registers 2,3).
+config:
+  future_register:
+    register_pool_count: 2

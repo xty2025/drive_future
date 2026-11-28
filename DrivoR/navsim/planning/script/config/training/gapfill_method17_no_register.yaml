@@ -1,0 +1,10 @@
+hydra:
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+
+defaults:
+  - gapfill_defaults
+  - override /agent: drivoR_gapfill_method17_no_register
+  - _self_
+
+experiment_name: training_drivoR_gapfill_method17_no_register

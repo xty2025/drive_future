@@ -1,0 +1,8 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Preserve continuous RoPE and directed visibility; only exchange segment order.
+config:
+  future_register:
+    token_order: register_first

@@ -1,0 +1,11 @@
+defaults:
+  - drivoR_navtrain_random_pe_human_only
+  - _self_
+
+_target_: navsim.agents.drivoR_action_dit.x_l1.DrivoRActionDiTDiverseGTXL1Agent
+
+# Experiment 5: exactly experiment 4's network; add only the existing
+# 0.5 * diverse8 physical L1 coverage supervision and its trajectory reader.
+config:
+  pseudo_expert:
+    enabled: true

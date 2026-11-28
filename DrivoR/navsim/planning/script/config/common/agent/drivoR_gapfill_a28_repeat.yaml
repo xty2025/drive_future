@@ -1,0 +1,5 @@
+defaults:
+  - drivoR_gapfill_original_pretrained_rope
+  - _self_
+
+# Independent repeat of the current accelerated A28, including its original RoPE.
