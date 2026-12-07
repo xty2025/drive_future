@@ -1,5 +1,6 @@
 from time import sleep
 
+import math
 import numpy as np
 import pytorch_lightning as pl
 import torch
@@ -76,16 +77,27 @@ class AgentLightningModule(pl.LightningModule):
             logging_prefix="val"
             if "pdm_score" in predictions:
                 pdm_score = predictions["pdm_score"]
-                best_pred_score_values = pdm_score[torch.arange(len(pdm_score)), torch.argmax(pdm_score, dim=1)]
-                score_error = torch.abs(best_pred_score_values - proposal_scores).mean()
+                # Plan v2 §8: gather by the actually-chosen id; compare on the same
+                # 0..1 PDMS scale (no [B]-[B,1] broadcast, no log-vs-linear mix).
+                j = predictions.get("selected")
+                if j is None:
+                    j = torch.argmax(pdm_score, dim=1)
+                if "pred_pdms" in predictions:
+                    pred_pdms = predictions["pred_pdms"]
+                else:
+                    pred_pdms = (pdm_score.float() - math.log(12.0)).exp()
+                pred_chosen = pred_pdms.gather(1, j[:, None]).squeeze(1)
+                real_chosen = all_proposal_scores.gather(1, j[:, None]).squeeze(1)
+                score_error = torch.abs(pred_chosen - real_chosen).mean()
                 self.log(f"{logging_prefix}/score_error", score_error, on_step=False, on_epoch=True, prog_bar=True, sync_dist=True)
-                
-                best_pred_score_index = torch.argmax(pdm_score, dim=1)
-                best_real_score_index = torch.argmax(all_proposal_scores, dim=1)
-                score_hit_rate = torch.mean(best_pred_score_index == best_real_score_index, dtype=torch.float32)
 
-                best_possible_scores = all_proposal_scores[torch.arange(len(all_proposal_scores)), best_real_score_index]
-                best_actual_scores = all_proposal_scores[torch.arange(len(all_proposal_scores)), best_pred_score_index]
+                best_pred_score_index = j
+                oracle = all_proposal_scores.amax(dim=1)
+                # hit@1 with tie credit: chosen real score reaches the oracle
+                score_hit_rate = ((oracle - real_chosen) <= 1e-6).float().mean()
+
+                best_possible_scores = oracle
+                best_actual_scores = real_chosen
                 lost_score = torch.mean(best_possible_scores - best_actual_scores)
                 self.log(f"{logging_prefix}/score_hit_rate", score_hit_rate, on_step=False, on_epoch=True, prog_bar=True, sync_dist=True)
                 self.log(f"{logging_prefix}/lost_score", lost_score, on_step=False, on_epoch=True, prog_bar=True, sync_dist=True)
@@ -141,11 +153,19 @@ class AgentLightningModule(pl.LightningModule):
             if self.for_viz:
                 proposal_list = [proposal_list[index].cpu().numpy() for proposal_list in all_proposed_trajectories]
                 result[token] = {
-                    'trajectory': proposal, 
-                    'all_proposals': proposal_list, 
+                    'trajectory': proposal,
+                    'generator_stage_proposals': proposal_list,
+                    'all_proposals': proposal_list,
+                    'final_proposals': final_trajectories[index].cpu().numpy(),
                     'all_proposal_scores': final_scores[index],
                     'high_level_command': ego_status[index]
                 }
+                # Loop Evolution lineage, aligned with the final 64-slot index
+                for key in ('generation', 'parent_id', 'geometry_valid', 'no_op',
+                            'branch', 'selected', 'pred_pdms'):
+                    if key in predictions:
+                        value = predictions[key]
+                        result[token][key] = value[index].cpu().numpy() if torch.is_tensor(value) else value
             else:
                 result[token] = {'trajectory': proposal}
         return result

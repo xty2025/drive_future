@@ -134,7 +134,8 @@ def main(cfg: DictConfig) -> None:
     logger.info("Building Datasets")
     train_dataloader = DataLoader(train_data, **cfg.dataloader.params, shuffle=True,drop_last=True)
     logger.info("Num training samples: %d", len(train_data))
-    val_dataloader = DataLoader(val_data, **cfg.dataloader.params, shuffle=False,drop_last=True)
+    val_dataloader = DataLoader(val_data, **cfg.dataloader.params, shuffle=False,
+                                drop_last=bool(cfg.dataloader.get("drop_last_val", True)))
     logger.info("Num validation samples: %d", len(val_data))
 
     logger.info("Building Trainer")
@@ -151,7 +152,7 @@ def main(cfg: DictConfig) -> None:
         return latest_file
 
 
-    if cfg.train_ckpt_path is None:
+    if cfg.train_ckpt_path is None and bool(cfg.get("auto_resume", True)):
         # Pattern to match all .ckpt files in the base_path recursively
         search_pattern = "/".join(str(cfg.output_dir).split("/")[:-1]) + "/*/lightning_logs/version_*/checkpoints/" + '*.ckpt'
         print("/".join(str(cfg.output_dir).split("/")[:-1]))
@@ -199,7 +200,13 @@ def main(cfg: DictConfig) -> None:
             for d in proc_prediction:
                 merged_predictions.update(d)
 
-        pickle.dump(predictions, open(dump_path, 'wb'))
+        # plan v2 §6: write the token-merged predictions (not rank-0's shard) and
+        # assert the expected token set is complete (DDP padding duplicates dedup).
+        expected_tokens = set(getattr(val_data, "tokens", None)
+                              or val_data._scene_loader.tokens)
+        missing = expected_tokens - set(merged_predictions)
+        assert not missing, f"validation_run missing {len(missing)} tokens, e.g. {sorted(missing)[:5]}"
+        pickle.dump(merged_predictions, open(dump_path, 'wb'))
     else:
         logger.info("Starting Training")
         trainer.fit(

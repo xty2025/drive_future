@@ -82,8 +82,21 @@ class DrivoRModel(nn.Module):
         # trajectory decoder
         self.trajectory_decoder = TransformerDecoder(proj_drop=0.1, drop_path=0.2, config=config)
 
-        # scorer decoder
-        self.scorer_attention = TransformerDecoderScorer(num_layers=config.scorer_ref_num, d_model=config.tf_d_model, proj_drop=0.1, drop_path=0.2, config=config)
+        # Loop Evolution branch (mutually exclusive with the baseline scorer path)
+        self.loop_enabled = bool(config.get("loop_evolution", {}).get("enabled", False))
+        self.final_scorer_official = bool(config.get("loop_evolution", {}).get("final_scorer_official", False))
+        if self.loop_enabled:
+            from .loop_evolution import LoopConfig, LoopEvolution
+            self.loop_cfg = LoopConfig.from_omegaconf(config["loop_evolution"])
+            # Iteration 17: optional full official scorer for final ranking of the
+            # evolved pool (4 blocks with candidate self-attention), migrated intact.
+            if self.final_scorer_official:
+                self.scorer_attention = TransformerDecoderScorer(num_layers=config.scorer_ref_num, d_model=config.tf_d_model, proj_drop=0.1, drop_path=0.2, config=config)
+            else:
+                self.scorer_attention = None
+        else:
+            # scorer decoder
+            self.scorer_attention = TransformerDecoderScorer(num_layers=config.scorer_ref_num, d_model=config.tf_d_model, proj_drop=0.1, drop_path=0.2, config=config)
 
         self.pos_embed = nn.Sequential(
                 nn.Linear(self.poses_num * 3, config.tf_d_ffn),
@@ -100,6 +113,15 @@ class DrivoRModel(nn.Module):
 
         # scorer
         self.scorer = Scorer(config)
+
+        if self.loop_enabled:
+            weights = {
+                "noc": float(config.noc), "dac": float(config.dac),
+                "ddc": float(config.ddc), "ttc": float(config.ttc),
+                "ep": float(config.ep), "comfort": float(config.comfort),
+            }
+            self.loop_evolution = LoopEvolution(config, self.loop_cfg, self.pos_embed,
+                                                self.scorer, weights)
 
         self.b2d=config.b2d
 
@@ -168,8 +190,53 @@ class DrivoRModel(nn.Module):
         
 
         output={}
-        output["proposals"] = proposals
         output["proposal_list"] = proposal_list
+
+        if self.loop_enabled:
+            v0 = features["ego_status"][:, -1, 3]
+            loop_out = self.loop_evolution(proposals, scene_features, ego_token, v0)
+            output["v0"] = v0
+            output["proposals"] = loop_out["proposals"]
+            output["pred_logit"] = loop_out["pred_logit"]
+            output["pdm_score"] = loop_out["pdm_score"]
+            output["pred_pdms"] = loop_out["pred_pdms"]
+            output["trajectory"] = loop_out["trajectory"]
+            for key in ("selected", "generation", "parent_id", "geometry_valid",
+                        "no_op", "branch", "p1", "p2", "accept",
+                        "fallback_scene", "emergency", "edit1", "edit2", "readouts"):
+                output[key] = loop_out[key]
+            if self.final_scorer_official:
+                from .loop_evolution import score_readout
+                Bb = output["proposals"].shape[0]
+                bank_geom = output["proposals"]
+                emb = self.pos_embed(bank_geom.reshape(Bb, 64, -1).detach())
+                tr_out = self.scorer_attention(emb, scene_features) + ego_token
+                comp = self.scorer.score_components(tr_out)
+                weights = {"noc": float(self._config.noc), "dac": float(self._config.dac),
+                           "ddc": float(self._config.ddc), "ttc": float(self._config.ttc),
+                           "ep": float(self._config.ep), "comfort": float(self._config.comfort)}
+                pdm, pred_pdms, _ = score_readout(comp, weights)
+                valid = output["geometry_valid"] & torch.isfinite(pdm)
+                masked = pdm.masked_fill(~valid, -float("inf"))
+                emergency = ~valid.any(dim=1)
+                selected = masked.argmax(dim=1)
+                selected = torch.where(emergency, torch.zeros_like(selected), selected)
+                traj = bank_geom.gather(1, selected[:, None, None, None].expand(Bb, 1, 8, 3)).squeeze(1)
+                traj = torch.where(emergency[:, None, None], torch.zeros_like(traj), traj)
+                output["pred_logit"] = comp
+                output["pdm_score"] = pdm
+                output["pred_pdms"] = pred_pdms
+                output["selected"] = selected
+                output["trajectory"] = traj
+            output["pred_logit2"] = None
+            output["pred_agents_states"] = None
+            output["pred_area_logit"] = None
+            output["bev_semantic_map"] = None
+            output["agent_states"] = None
+            output["agent_labels"] = None
+            return output
+
+        output["proposals"] = proposals
 
         # scoring
         B,N,_,_=proposals.shape

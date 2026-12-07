@@ -108,17 +108,33 @@ class Scorer(nn.Module):
         self.one_token_per_traj = config.one_token_per_traj
 
 
+    def score_components(self, proposal_feature):
+        """Six-head readout shared by every Loop Evolution exit (and forward).
+        Returns dict of [B,K] raw logits, one per component head."""
+        return {k: head(proposal_feature).squeeze(-1)
+                for k, head in self.pred_score.items()}
+
+    # plan v2 §2 multi-scorer remedy (LoopDrive §4.3: independent checks specialize):
+    # safety heads read the safety-adapted state, quality heads the quality-adapted one.
+    SAFETY_KEYS = ("no_at_fault_collisions", "drivable_area_compliance",
+                   "time_to_collision_within_bound", "driving_direction_compliance")
+    QUALITY_KEYS = ("ego_progress", "comfort")
+
+    def score_components_split(self, safety_feature, quality_feature):
+        out = {}
+        for k in self.SAFETY_KEYS:
+            out[k] = self.pred_score[k](safety_feature).squeeze(-1)
+        for k in self.QUALITY_KEYS:
+            out[k] = self.pred_score[k](quality_feature).squeeze(-1)
+        return out
+
     def forward(self, proposals,bev_feature):
         batch_size=len(proposals)
         p_size=proposals.shape[1]
         t_size=proposals.shape[2]
 
         proposal_feature = bev_feature
-        pred_logit = {}
-        
-        # selected_indices: B,
-        for k, head in self.pred_score.items():
-            pred_logit[k] = head(proposal_feature).squeeze(-1)
+        pred_logit = self.score_components(proposal_feature)
         
         pred_logit2=pred_agents_states=pred_area_logit=bev_semantic_map=agent_states=agent_labels=None
 

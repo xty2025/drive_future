@@ -71,6 +71,7 @@ class DrivoRAgent(AbstractAgent):
             scheduler_args: dict = None,
             batch_size: int = 64,
             num_gpus: int = 1,
+            warmstart_path: str = "",
     ):
         super().__init__()
         self._config = config
@@ -86,6 +87,26 @@ class DrivoRAgent(AbstractAgent):
 
         if not cache_data:
             self._drivor_model = DrivoRModel(config)
+
+        # Fair-comparison support (default off): weights-only warm start + optional
+        # generator freeze, mirroring the loop agent so baseline and loop train under
+        # identical conditions on the same data.
+        if not cache_data and self._checkpoint_path == "" and warmstart_path:
+            payload = torch.load(warmstart_path, map_location="cpu", weights_only=True)
+            state = payload["state_dict"] if isinstance(payload, dict) and "state_dict" in payload else payload
+            state = {k.replace("agent._drivor_model.", ""): v for k, v in state.items()
+                     if k.startswith("agent._drivor_model.")}
+            missing, unexpected = self._drivor_model.load_state_dict(state, strict=False)
+            import logging
+            logging.getLogger(__name__).info(
+                "[drivor-agent] warm-start loaded=%d missing=%d unexpected=%d",
+                len(state) - len(unexpected), len(missing), len(unexpected))
+        if not cache_data and bool(config.get("freeze_generator", False)):
+            frozen_prefixes = ("image_backbone.", "scene_embeds", "hist_encoding.",
+                               "trajectory_decoder.", "traj_head.", "init_feature.")
+            for name, p in self._drivor_model.named_parameters():
+                if name.startswith(frozen_prefixes):
+                    p.requires_grad_(False)
 
         if not cache_data and self._checkpoint_path == "": # only for training
             self.bce_logit_loss = nn.BCEWithLogitsLoss()
@@ -237,12 +258,13 @@ class DrivoRAgent(AbstractAgent):
     def get_optimizers(self):
 
         global_batchsize = self.batch_size * self.num_gpus
+        trainable = [p for p in self._drivor_model.parameters() if p.requires_grad]
         if self._lr_args["name"] == "Adam":
             lr = self._lr_args["base_lr"] * math.sqrt(global_batchsize / self._lr_args["base_batch_size"])
-            optimizer = torch.optim.Adam(self._drivor_model.parameters(), lr=lr)
+            optimizer = torch.optim.Adam(trainable, lr=lr)
         elif self._lr_args["name"] == "AdamW":
             lr = self._lr_args["base_lr"] * math.sqrt(global_batchsize / self._lr_args["base_batch_size"])
-            optimizer = torch.optim.AdamW(self._drivor_model.parameters(), lr=lr)
+            optimizer = torch.optim.AdamW(trainable, lr=lr)
         else:
             raise NotImplementedError
 

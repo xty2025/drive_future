@@ -1,0 +1,68 @@
+defaults:
+  - drivoR
+  - _self_
+
+_target_: navsim.agents.drivoR.loop_evolution_agent.DrivoRLoopEvolutionAgent
+
+# Explicit official->loop warm-start (training only; mutually exclusive with
+# checkpoint_path). Empty = scratch loop heads on a scratch generator.
+warmstart_path: ""
+
+config:
+  proposal_num: 48
+  loop_evolution:
+    enabled: true
+    depth: 3
+    query_cap: 32
+    parent_slots: 8
+    repair_rounds: 2
+    accept_margin: 0.005
+    warmstart_path: ""
+    # safety floors / relative-drop tolerances for prefilter and adjudication
+    # (initial values; calibrate on the calibration split, never on navtest)
+    nc_floor: 0.5
+    dac_floor: 0.5
+    ttc_floor: 0.5
+    # training exploration calibration (iteration 4): permissive relative-drop
+    # tolerances + gain threshold so submission depends on geometry validity and
+    # oracle labels flow; the gain head then learns the true delta landscape.
+    # Formal/inference runs recalibrate these on the calibration split.
+    nc_tol: 1.0
+    dac_tol: 1.0
+    ttc_tol: 1.0
+    prefilter_min_gain: -1.0
+    scorer_adapters: true
+    hidden_carryover: 0.1
+    film_conditioning: true
+    pool_context: false
+    pool_self_attn: false
+    scorer_mode: shared
+    scorer_ffn_mult: 1
+    final_scorer_official: true
+    freeze_generator: true
+    n_branches: 4
+    edit:
+      max_delta_a: 0.8
+      max_delta_kappa: 0.015
+      max_delta_a_rate: 0.6
+      max_delta_kappa_rate: 0.01
+      v_floor: 0.5
+      trust_radius: 3.0
+      recon_tol: 0.15
+      dedup_tol: 0.0001
+
+loss:
+  _target_: navsim.agents.drivoR.layers.losses.loop_evolution_loss.LoopEvolutionLoss
+  trajectory_weight: 1.0
+  inter_weight: 0.0
+  final_score_weight: 1.0
+  prev_weight: 0.0
+  h1_weight: 0.25
+  h2_weight: 0.5
+  rank_weight: 0.1
+  rank_margin: 0.01
+  rank_tol: 0.02
+  edit_weight: 0.1
+  edit_min_gain: 0.001
+  gain_weight: 0.1
+  self_imitation_weight: 0.0
