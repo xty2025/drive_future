@@ -30,34 +30,49 @@ from navsim.agents.drivoR.trajectory_edit import (
 logger = logging.getLogger(__name__)
 
 
-def sample_perturbations(B, device, th):
-    """Stratified control-node perturbations [B, K, 6] (a/kappa at nodes 0,3,7).
-    K = 1 identity + 4 small antithetic + 4 medium + 2 invalid = 11."""
-    specs = []
-    specs.append(("identity", 0.0, 0.0))
-    for s in (1, -1):
-        specs.append(("small_a", s * 0.2, 0.0))
-        specs.append(("small_k", 0.0, s * 0.005))
-    for s in (1, -1):
-        specs.append(("med_a", s * 0.6, 0.0))
-        specs.append(("med_k", 0.0, s * 0.012))
-    specs.append(("invalid_a", 1.5, 0.0))
-    specs.append(("invalid_k", 0.0, 0.03))
-    K = len(specs)
-    nodes = torch.zeros(B, K, 6, device=device)
-    mags = torch.zeros(B, K, device=device)
-    kinds = []
-    for j, (kind, da, dk) in enumerate(specs):
-        # node layout [a0,a1,a2,k0,k1,k2]: accel first 3, curvature last 3
-        nodes[:, j, 0] = da
-        nodes[:, j, 1] = da
-        nodes[:, j, 2] = da
-        nodes[:, j, 3] = dk
-        nodes[:, j, 4] = dk
-        nodes[:, j, 5] = dk
-        mags[:, j] = abs(da) + abs(dk) * 100
+def frenet_candidates(anchor, specs):
+    """Anchor-relative Frenet perturbation (GPT main line). Longitudinal speed-curve
+    scaling + lateral offset spline; first point and initial tangent fixed; smooth.
+    anchor [B,8,3]; specs list of (kind, alpha_long, alpha_lat_meters).
+    Returns candidates [B,K,8,3], kinds. No independent x/y/heading noise."""
+    B = anchor.shape[0]
+    dev = anchor.device
+    pos = anchor[..., :2]
+    heading = anchor[..., 2]
+    tangent = torch.stack([heading.cos(), heading.sin()], dim=-1)  # [B,8,2]
+    normal = torch.stack([-heading.sin(), heading.cos()], dim=-1)  # [B,8,2]
+    disp = pos[:, 1:] - pos[:, :-1]
+    seg_len = disp.norm(dim=-1).clamp(min=1e-3)  # [B,7]
+    ii = torch.arange(8, device=dev).float()
+    basis = (ii / 7.0) ** 1.5  # smooth ramp, 0 at start (first point fixed)
+    cands, kinds = [], []
+    for kind, al, at in specs:
+        new_seg = seg_len * (1.0 + al)  # [B,7]
+        steps = new_seg[..., None] * tangent[:, :-1]  # [B,7,2]
+        new_pos = torch.cat([pos[:, :1], pos[:, :1] + steps.cumsum(dim=1)], dim=1)  # [B,8,2]
+        d = at * basis[None]  # [B,8] lateral offset (m)
+        new_pos = new_pos + d[..., None] * normal
+        d_diff = torch.cat([torch.zeros(B, 1, device=dev), d[:, 1:] - d[:, :-1]], dim=1)
+        long_step = torch.cat([seg_len[:, :1], new_seg], dim=1).clamp(min=1e-3)
+        new_heading = heading + torch.atan2(d_diff, long_step)
+        cand = torch.cat([new_pos, new_heading[..., None]], dim=-1)
+        cand[:, 0] = anchor[:, 0]  # fix first point + initial tangent exactly
+        cands.append(cand)
         kinds.append(kind)
-    return nodes, mags, kinds
+    return torch.stack(cands, dim=1), kinds
+
+
+def frenet_specs():
+    specs = [("identity", 0.0, 0.0)]
+    for s in (1, -1):
+        specs.append(("small_long", s * 0.10, 0.0))
+        specs.append(("small_lat", 0.0, s * 0.3))
+    for s in (1, -1):
+        specs.append(("med_long", s * 0.30, 0.0))
+        specs.append(("med_lat", 0.0, s * 0.8))
+    specs.append(("large_long", 0.8, 0.0))
+    specs.append(("large_lat", 0.0, 2.0))
+    return specs
 
 
 @hydra.main(config_path="../navsim/planning/script/config/training", config_name="loop_evolution_training", version_base=None)
@@ -90,16 +105,17 @@ def main(cfg: DictConfig):
         pdm = official_pdm({k: comp[k][:, :nr] for k in comp}, w)
         anchor_idx = pdm.argmax(dim=1)
         anchor = proposals.gather(1, anchor_idx[:, None, None, None].expand(B, 1, 8, 3)).squeeze(1)
-        v0 = features["ego_status"][:, -1, 3].cuda()
-        a_p, k_p, recon_err, editable = extract_controls(anchor.unsqueeze(1).float(), v0, th)
-        nodes, mags, kinds = sample_perturbations(B, proposals.device, th)
-        K = nodes.shape[1]
-        delta = project_edit(nodes.reshape(B * K, 6), th).reshape(B, K, 16)
-        anchor_rep = anchor[:, None].expand(B, K, 8, 3)
-        a_rep = a_p[:, 0][:, None, :].expand(B, K, 8)
-        k_rep = k_p[:, 0][:, None, :].expand(B, K, 8)
-        cand, finite, trust = apply_edit(anchor_rep.float(), a_rep, k_rep, v0, delta, th)
-        geo_valid = torch.isfinite(cand).all(dim=(-1, -2)) & finite & trust
+        # Anchor-relative Frenet perturbation (GPT main line); first point/tangent fixed.
+        specs = frenet_specs()
+        cand, kinds = frenet_candidates(anchor.float(), specs)
+        K = cand.shape[1]
+        mags = torch.tensor([abs(al) + abs(at) for _, al, at in specs],
+                            device=cand.device)[None].expand(B, K)
+        # validity = finite + smooth (deviation from anchor is physical perturbation, NOT
+        # itself invalid per GPT); collision/drivable come from PDM safety masks below.
+        geo_valid = torch.isfinite(cand).all(dim=(-1, -2))
+        recon_err = (cand[:, 0] - anchor).norm(dim=-1)  # identity deviation (should be 0)
+        editable = geo_valid[:, 0]
         # score candidates + anchor with official PDM
         scores_c = agent.compute_score(targets, cand, test=False)[2]  # [B,K,7]
         scores_a = agent.compute_score(targets, anchor.unsqueeze(1), test=False)[2]  # [B,1,7]
@@ -116,7 +132,7 @@ def main(cfg: DictConfig):
                 "token": tokens[b],
                 "anchor": anchor[b].cpu(),
                 "candidates": cand[b].cpu(),
-                "nodes": nodes[b].cpu(),
+                "frenet_specs": specs,
                 "magnitude": mags[b].cpu(),
                 "kinds": kinds,
                 "raw_gain": raw_gain[b].cpu(),
