@@ -57,7 +57,7 @@ def main(cfg: DictConfig):
     dim = loop.dim
     # gain regression head on candidate hidden (reuse loop gain_mlp trunk dim 144->...);
     # here a dedicated head: candidate hidden + control perturbation -> gain + log_var
-    gain_head = torch.nn.Sequential(torch.nn.Linear(dim + 16, 128), torch.nn.GELU(),
+    gain_head = torch.nn.Sequential(torch.nn.Linear(dim, 128), torch.nn.GELU(),
                                     torch.nn.Linear(128, 2)).cuda()
     opt.add_param_group({"params": gain_head.parameters()})
 
@@ -90,7 +90,7 @@ def main(cfg: DictConfig):
             h_ref = loop.shared.step(h_cand, src, kv)  # [B,K,dim]
             # detach: gain head trains on frozen shared-block features so the gain loss
             # does NOT corrupt the calibrated readouts the LCB inference gate relies on.
-            gin = torch.cat([h_ref.detach(), delta], dim=-1).reshape(B * K, dim + 16)
+            gin = h_ref.detach().reshape(B * K, dim)
             pred = gain_head(gin).reshape(B, K, 2)
             gain_mu, log_var = pred[..., 0], pred[..., 1].clamp(-6, 6)
             target = torch.tanh(raw_gain / tau)
