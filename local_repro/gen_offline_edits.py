@@ -102,6 +102,11 @@ def main(cfg: DictConfig):
         scores_c = agent.compute_score(targets, cand, test=False)[2]  # [B,K,7]
         scores_a = agent.compute_score(targets, anchor.unsqueeze(1), test=False)[2]  # [B,1,7]
         raw_gain = scores_c[..., 6] - scores_a[..., 6]  # [B,K]
+        # GPT verification: identity candidate (kind 0) must equal anchor point-wise,
+        # and its raw_gain must be ~0 within numerical tolerance.
+        id_gain = raw_gain[:, 0].abs().max().item()
+        id_diff = (cand[:, 0] - anchor).abs().max().item()
+        logger.info("identity check: max|raw_gain|=%.5f max|cand-anchor|=%.5f", id_gain, id_diff)
         safety = {k: scores_c[..., i] for i, k in enumerate(
             ["nc", "dac", "ep", "ttc", "comfort", "ddc"])}
         for b in range(B):
