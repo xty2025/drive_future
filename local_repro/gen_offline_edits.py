@@ -65,6 +65,7 @@ def main(cfg: DictConfig):
     agent.initialize()
     agent.eval()
     agent.ray = False  # sequential scoring, avoid ray conflict with concurrent training
+    agent._drivor_model.cuda()
     train_data, _ = build_datasets(cfg, agent)
     loader = DataLoader(train_data, batch_size=4, shuffle=False, num_workers=2, drop_last=False)
     th = EditThresholds(**{k: float(v) for k, v in
