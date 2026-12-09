@@ -93,8 +93,8 @@ def main(cfg: DictConfig):
         K = nodes.shape[1]
         delta = project_edit(nodes.reshape(B * K, 6), th).reshape(B, K, 16)
         anchor_rep = anchor[:, None].expand(B, K, 8, 3)
-        a_rep = a_p[:, 0][:, None, None].expand(B, K, 8)
-        k_rep = k_p[:, 0][:, None, None].expand(B, K, 8)
+        a_rep = a_p[:, 0][:, None, :].expand(B, K, 8)
+        k_rep = k_p[:, 0][:, None, :].expand(B, K, 8)
         cand, finite, trust = apply_edit(anchor_rep.float(), a_rep, k_rep, v0, delta, th)
         geo_valid = torch.isfinite(cand).all(dim=(-1, -2)) & finite & trust
         # score candidates + anchor with official PDM
