@@ -56,6 +56,58 @@ COMPONENT_KEYS = (
 )
 
 
+def build_waves(n_roots: int, parent_slots: int, width: int, n_rounds: int = 2):
+    """General staged wave schedule for additive N-round evolution.
+
+    pool = n_roots + n_rounds*parent_slots; depth = n_rounds+1. Roots advance one
+    depth per phase; round k (k=1..N) is triggered once roots reach depth k (and the
+    previous children reach depth k), creating C_k. The final phase advances every
+    candidate to depth D=N+1. Returns (waves, triggers) where triggers maps the
+    1-indexed trigger wave -> round number. For n_rounds=2 this reproduces the
+    original select_wave/adjudicate_wave schedule exactly. All roots stay in the pool
+    (additive evolution preserves coverage/generalization); the weight-shared block is
+    reused at every depth/round (Loop advantage: recursion without parameter growth).
+    """
+    R, P, N = n_roots, parent_slots, n_rounds
+    D = N + 1
+    waves = []
+    triggers = {}
+
+    def chunks(n, start=0):
+        for s in range(start, start + n, width):
+            yield (s, min(s + width, start + n))
+
+    def add(start, end, depth):
+        waves.append(((start, end, depth),))
+
+    for s, e in chunks(R):                      # phase 1: roots h0->h1
+        add(s, e, 1)
+    triggers[len(waves)] = 1                    # create C1
+    for k in range(2, N + 1):                   # phase k: roots -> depth k
+        for s, e in chunks(R):
+            add(s, e, k)
+        cstart = R + (k - 2) * P                # C_{k-1} advances h0->...->h(k)
+        for d in range(1, k + 1):
+            for s, e in chunks(P, cstart):
+                add(s, e, d)
+        for j in range(1, k - 1):               # older C_j advance depth k-1->k
+            js = R + (j - 1) * P
+            for s, e in chunks(P, js):
+                add(s, e, k)
+        triggers[len(waves)] = k                # create C_k
+    for s, e in chunks(R):                      # final: roots -> depth D
+        add(s, e, D)
+    for j in range(1, N):                       # C_1..C_{N-1} -> depth D
+        js = R + (j - 1) * P
+        for s, e in chunks(P, js):
+            add(s, e, D)
+    cN = R + (N - 1) * P                        # C_N advances h0->...->hD
+    for d in range(1, D + 1):
+        for s, e in chunks(P, cN):
+            add(s, e, d)
+    return tuple(waves), triggers
+
+
 @dataclass
 class LoopConfig:
     depth: int = 3
@@ -78,13 +130,25 @@ class LoopConfig:
     scorer_mode: str = "shared"
     scorer_ffn_mult: int = 1
     n_branches: int = 2
+    n_roots: int = 48
+    evolve_score_threshold: float = 0.0
+    router_enabled: bool = False
+    router_hidden: int = 64
+    router_margin: float = 0.01
     edit: EditThresholds = None
+
+    @property
+    def pool(self):
+        return self.n_roots + self.repair_rounds * self.parent_slots
 
     def __post_init__(self):
         if self.edit is None:
             self.edit = EditThresholds()
         assert self.accept_margin >= 0, "plan §3: accept margin must be non-negative"
-        assert self.depth == 3 and self.query_cap >= 28, "plan §4: fixed 3 depths, width>=28"
+        assert self.repair_rounds >= 2 and self.query_cap >= 28, "plan §4: >=2 rounds, width>=28"
+        # depth = rounds+1: the weight-shared block recurses once per round plus the
+        # final ranking depth (Loop amplification adds recursion, not parameters).
+        self.depth = self.repair_rounds + 1
 
     @classmethod
     def from_omegaconf(cls, cfg) -> "LoopConfig":
@@ -110,6 +174,11 @@ class LoopConfig:
             scorer_mode=str(cfg.get("scorer_mode", "shared")),
             scorer_ffn_mult=int(cfg.get("scorer_ffn_mult", 1)),
             n_branches=int(cfg.get("n_branches", 2)),
+            n_roots=int(cfg.get("n_roots", 48)),
+            evolve_score_threshold=float(cfg.get("evolve_score_threshold", 0.0)),
+            router_enabled=bool(cfg.get("router_enabled", False)),
+            router_hidden=int(cfg.get("router_hidden", 64)),
+            router_margin=float(cfg.get("router_margin", 0.01)),
             edit=EditThresholds(**{k: float(v) for k, v in edit_cfg.items()}),
         )
 
@@ -367,6 +436,22 @@ def score_readout(components: Dict[str, torch.Tensor], weights: Dict[str, float]
     return pdm, pred_pdms, probs
 
 
+def official_pdm(components: Dict[str, torch.Tensor], weights: Dict[str, float]):
+    """Bit-identical replica of the upstream DrivoR pdm_score formula (sigmoid().log()
+    and log(sum), NOT logsigmoid/logsumexp). Used for frozen-teacher root scoring so the
+    baseline selection matches the official forward exactly (no fp near-tie argmax flips).
+    """
+    noc = float(weights.get("noc", 0.0)); dac = float(weights.get("dac", 0.0))
+    ddc = float(weights.get("ddc", 0.0)); ttc = float(weights.get("ttc", 0.0))
+    ep = float(weights.get("ep", 0.0)); comfort = float(weights.get("comfort", 0.0))
+    return (noc * components["no_at_fault_collisions"].sigmoid().log()
+            + dac * components["drivable_area_compliance"].sigmoid().log()
+            + ddc * components["driving_direction_compliance"].sigmoid().log()
+            + (ttc * components["time_to_collision_within_bound"].sigmoid()
+               + ep * components["ego_progress"].sigmoid()
+               + comfort * components["comfort"].sigmoid()).log())
+
+
 class LoopEvolution(nn.Module):
     def __init__(self, config, loop_cfg: LoopConfig, pos_embed: nn.Module,
                  scorer, weights: Dict[str, float]):
@@ -418,7 +503,7 @@ class LoopEvolution(nn.Module):
             self.pool_attn = nn.MultiheadAttention(dim, heads, batch_first=True)
             nn.init.zeros_(self.pool_attn.out_proj.weight)
             nn.init.zeros_(self.pool_attn.out_proj.bias)
-        self.round_embedding = nn.Parameter(torch.randn(2, 8) * 0.02)
+        self.round_embedding = nn.Parameter(torch.randn(loop_cfg.repair_rounds, 8) * 0.02)
         self.n_branches = loop_cfg.n_branches
         nb = self.n_branches
         self.branch_embedding = nn.Parameter(torch.randn(nb, 8) * 0.02)
@@ -428,9 +513,26 @@ class LoopEvolution(nn.Module):
         branch_bias[:, 3] = 0.006 * torch.where(torch.arange(nb) % 2 == 0, 1.0, -1.0)
         self.branch_bias = nn.Parameter(branch_bias)
         self.edit_hidden: Optional[torch.Tensor] = None
-        # plan §8 pre-generated indices: constant wave tables built once
+        # Loop router (adaptive computation): a tiny head on the Loop's own h1 root
+        # representation + ego context decides per-scene how many evolution rounds to
+        # admit (0=roots/baseline, 1=+C1, 2=+C2). Zero-init => route 0 (preserve) at
+        # start, so warm-start begins baseline-equivalent and learns to evolve hard
+        # scenes. Control layer, not capacity (Universal Transformer / ACT halting).
+        self.router_enabled = loop_cfg.router_enabled
+        if self.router_enabled:
+            self.router_head = nn.Sequential(
+                nn.Linear(2 * dim, loop_cfg.router_hidden), nn.GELU(),
+                nn.Linear(loop_cfg.router_hidden, 3))
+            nn.init.zeros_(self.router_head[-1].weight)
+            nn.init.zeros_(self.router_head[-1].bias)
+        # general N-round wave schedule (additive: pool = n_roots + rounds*parent_slots)
+        self._waves, self._round_triggers = build_waves(
+            self.cfg.n_roots, self.cfg.parent_slots, self.cfg.query_cap, self.cfg.repair_rounds)
+        self._select_wave = min(self._round_triggers)
+        self._adjudicate_wave = max(self._round_triggers)
+        self._pool = self.cfg.pool
         self._wave_tables = {}
-        for w, jobs in enumerate(WAVES):
+        for w, jobs in enumerate(self._waves):
             ids_list, src_list, groups = [], [], []
             pos = 0
             for (start, end, target) in jobs:
@@ -447,7 +549,7 @@ class LoopEvolution(nn.Module):
             all_src = torch.cat(src_list)
             real = torch.cat([torch.ones(pos, dtype=torch.bool),
                               torch.zeros(pad, dtype=torch.bool)])
-            flat = all_src * 64 + all_ids
+            flat = all_src * self._pool + all_ids
             self._wave_tables[w] = (flat, real, groups, all_src)
         self._wave_device = None
         self._wave_tables_dev = None
@@ -488,10 +590,11 @@ class LoopEvolution(nn.Module):
         finite = torch.isfinite(pdms1)
         for k in COMPONENT_KEYS:
             finite = finite & torch.isfinite(probs1[k])
-        valid = bank.geometry_valid[:, :48] & finite
+        R = pdms1.shape[1]
+        valid = bank.geometry_valid[:, :R] & finite
         fallback = valid.sum(dim=1) == 0
         if fallback.any():
-            geo_valid = bank.geometry_valid[:, :48]
+            geo_valid = bank.geometry_valid[:, :R]
             lowest = torch.where(geo_valid.any(dim=1),
                                  geo_valid.float().argmax(dim=1),
                                  torch.zeros_like(geo_valid[:, 0].long()))
@@ -534,36 +637,52 @@ class LoopEvolution(nn.Module):
         children, gains, deltas, branch_ids, no_ops, valids, execs, nodes_list = [], [], [], [], [], [], [], []
         finite_list, trust_list = [], []
         hidden_last = None
-        for br in range(self.n_branches):
-            branch_emb = self.branch_embedding[br][None, None].expand(B, P, 8)
-            x = torch.cat([trunk_in, branch_emb], dim=-1)  # [B,P,302]
-            hidden = self.edit_mlp[:-1](x)  # [B,P,128] differentiable
-            nodes = self.edit_mlp[-1](hidden) + self.branch_bias[br]
-            nodes_list.append(nodes)
-            delta_full = project_edit(nodes, self.cfg.edit)  # [B,P,16]
-            child, finite, trust = apply_edit(parent_geom, a_p, k_p, v0,
-                                              delta_full, self.cfg.edit)
-            dup = dedup_mask(child, existing, existing_valid, self.cfg.edit.dedup_tol)
-            if history is not None and "rejected_delta" in history:
-                rej = history["rejected_delta"]  # [B,P,16]
-                same = (delta_full - rej).abs().amax(dim=-1) < self.cfg.edit.dedup_tol
-                dup = dup | (same & ~history["accepted"])
-            gain_in = torch.cat([delta_full, hidden], dim=-1)  # [B,P,144]
-            gain = self.gain_mlp(gain_in)  # [B,P,4] = dPDMS,dNC,dDAC,dTTC
-            ok = editable & finite & trust & ~dup
-            finite_list.append(finite)
-            trust_list.append(trust)
-            children.append(child)
-            gains.append(gain)
-            deltas.append(delta_full)
+        # Batched over n_branches: one edit_mlp/gain_mlp forward + batched geometry
+        # (removes the per-branch Python loop -> fewer kernel launches, lower latency).
+        nb = self.n_branches
+        branch_emb_all = self.branch_embedding[None, None, :, :].expand(B, P, nb, 8)
+        trunk_rep = trunk_in[:, :, None, :].expand(B, P, nb, trunk_in.shape[-1])
+        x_all = torch.cat([trunk_rep, branch_emb_all], dim=-1)  # [B,P,nb,302]
+        hidden_all = self.edit_mlp[:-1](x_all)  # [B,P,nb,128]
+        nodes_all = self.edit_mlp[-1](hidden_all) + self.branch_bias[None, None, :, :]  # [B,P,nb,6]
+        nodes_flat = nodes_all.reshape(B, P * nb, 6)
+        delta_flat = project_edit(nodes_flat, self.cfg.edit)  # [B,P*nb,16]
+        parent_rep = parent_geom[:, :, None].expand(B, P, nb, 8, 3).reshape(B, P * nb, 8, 3)
+        a_rep = a_p[:, :, None].expand(B, P, nb, 8).reshape(B, P * nb, 8)
+        k_rep = k_p[:, :, None].expand(B, P, nb, 8).reshape(B, P * nb, 8)
+        child_flat, finite_flat, trust_flat = apply_edit(parent_rep, a_rep, k_rep, v0,
+                                                         delta_flat, self.cfg.edit)
+        dup_flat = dedup_mask(child_flat, existing, existing_valid, self.cfg.edit.dedup_tol)
+        if history is not None and "rejected_delta" in history:
+            rej_rep = history["rejected_delta"][:, :, None].expand(B, P, nb, 16).reshape(B, P * nb, 16)
+            acc_rep = history["accepted"][:, :, None].expand(B, P, nb).reshape(B, P * nb)
+            same = (delta_flat - rej_rep).abs().amax(dim=-1) < self.cfg.edit.dedup_tol
+            dup_flat = dup_flat | (same & ~acc_rep)
+        gain_in_flat = torch.cat([delta_flat, hidden_all.reshape(B, P * nb, 128)], dim=-1)
+        gain_flat = self.gain_mlp(gain_in_flat)  # [B,P*nb,4]
+        editable_rep = editable[:, :, None].expand(B, P, nb).reshape(B, P * nb)
+        ok_flat = editable_rep & finite_flat & trust_flat & ~dup_flat
+        exec_flat = editable_rep & finite_flat & trust_flat
+        # reshape back to per-branch lists [nb] of [B,P,...]
+        child_b = child_flat.reshape(B, P, nb, 8, 3)
+        delta_b = delta_flat.reshape(B, P, nb, 16)
+        gain_b = gain_flat.reshape(B, P, nb, 4)
+        finite_b = finite_flat.reshape(B, P, nb)
+        trust_b = trust_flat.reshape(B, P, nb)
+        ok_b = ok_flat.reshape(B, P, nb)
+        exec_b = exec_flat.reshape(B, P, nb)
+        for br in range(nb):
+            nodes_list.append(nodes_all[:, :, br])
+            finite_list.append(finite_b[:, :, br])
+            trust_list.append(trust_b[:, :, br])
+            children.append(child_b[:, :, br])
+            gains.append(gain_b[:, :, br])
+            deltas.append(delta_b[:, :, br])
             branch_ids.append(torch.full((B, P), br, dtype=torch.long, device=p.device))
-            no_ops.append(~ok)
-            valids.append(ok)
-            # executable (geometry-only) masks gate gain supervision: the plan trains
-            # the gain head on descending and no-change drafts too; dedup only gates
-            # submission, not supervision.
-            execs.append(editable & finite & trust)
-            hidden_last = hidden
+            no_ops.append(~ok_b[:, :, br])
+            valids.append(ok_b[:, :, br])
+            execs.append(exec_b[:, :, br])
+            hidden_last = hidden_all[:, :, br]
         # prefilter with predicted child components (no grad through selection)
         with torch.no_grad():
             nc_p = probs_parent["no_at_fault_collisions"]
@@ -590,6 +709,10 @@ class LoopEvolution(nn.Module):
                 [gains[br][..., 0] for br in range(nb)], dim=2).masked_fill(~ok, -float("inf"))
             best_br = masked_gain.argmax(dim=2)  # [B,P]
             no_op = ~ok.any(dim=2)
+            # selective evolution (generalization): preserve already-optimal parents
+            # (easy scenes) — only evolve parents with room to improve.
+            if self.cfg.evolve_score_threshold > 0:
+                no_op = no_op | (pdms_parent > self.cfg.evolve_score_threshold)
             children_st = torch.stack(children, dim=2)        # [B,P,nb,8,3]
             deltas_st = torch.stack(deltas, dim=2)            # [B,P,nb,16]
             child = children_st.gather(2, best_br[:, :, None, None, None].expand(B, P, 1, 8, 3)).squeeze(2)
@@ -636,7 +759,8 @@ class LoopEvolution(nn.Module):
     def _adjudicate(self, p1: torch.Tensor, probs2_p: Dict[str, torch.Tensor],
                     probs2_c: Dict[str, torch.Tensor], pdms2_p: torch.Tensor,
                     pdms2_c: torch.Tensor, child_valid: torch.Tensor,
-                    no_op: torch.Tensor, parent_valid: torch.Tensor):
+                    no_op: torch.Tensor, parent_valid: torch.Tensor,
+                    child_start: Optional[int] = None):
         scale = float(self.weights.get("ep", 5.0) + self.weights.get("ttc", 5.0)
                       + self.weights.get("comfort", 2.0))
         s_p, s_c = pdms2_p / scale, pdms2_c / scale
@@ -651,23 +775,24 @@ class LoopEvolution(nn.Module):
             gate = gate & (probs2_c[key] >= floor) & (probs2_c[key] >= probs2_p[key] - tol)
         accept = (parent_valid & child_valid & finite & ~no_op
                   & (delta >= self.cfg.accept_margin) & gate)
-        child_ids = torch.arange(48, 56, device=p1.device)[None].expand_as(p1)
+        cs = self.cfg.n_roots if child_start is None else child_start
+        child_ids = torch.arange(cs, cs + self.cfg.parent_slots,
+                                 device=p1.device)[None].expand_as(p1)
         p2 = torch.where(accept, child_ids, p1)
         return p2, accept, delta
 
-    def forward(self, proposals48: torch.Tensor, scene_features: torch.Tensor,
+    def forward(self, proposals_roots: torch.Tensor, scene_features: torch.Tensor,
                 ego_token: torch.Tensor, v0: torch.Tensor) -> Dict[str, torch.Tensor]:
-        B = proposals48.shape[0]
-        device, dtype = proposals48.device, proposals48.dtype
-        # ego_status is a raw input feature (fp32 under mixed precision); keep the
-        # whole geometry pipeline in the proposals dtype so bank scatters match.
+        B = proposals_roots.shape[0]
+        device, dtype = proposals_roots.device, proposals_roots.dtype
+        R, P, pool = self.cfg.n_roots, self.cfg.parent_slots, self._pool
         v0 = v0.to(dtype=dtype)
-        bank = CandidateBank(B, 64, self.cfg.depth + 1, self.dim, device, dtype)
-        geo_valid = torch.isfinite(proposals48).all(dim=(-1, -2))
-        safe48 = torch.where(geo_valid[:, :, None, None], proposals48,
-                             torch.zeros_like(proposals48))
-        h0 = self.pos_embed(safe48.detach().reshape(B, 48, -1))
-        bank.register(torch.arange(48, device=device), proposals48, h0,
+        bank = CandidateBank(B, pool, self.cfg.depth + 1, self.dim, device, dtype)
+        geo_valid = torch.isfinite(proposals_roots).all(dim=(-1, -2))
+        safe_roots = torch.where(geo_valid[:, :, None, None], proposals_roots,
+                                 torch.zeros_like(proposals_roots))
+        h0 = self.pos_embed(safe_roots.detach().reshape(B, R, -1))
+        bank.register(torch.arange(R, device=device), proposals_roots, h0,
                       parents=None, generation=0, geometry_valid=geo_valid)
         kv = self.shared.project_kv(scene_features)
         if self._wave_device != device:
@@ -677,74 +802,92 @@ class LoopEvolution(nn.Module):
                 for w, t in self._wave_tables.items()}
             self._wave_device = device
 
-        p1 = p2 = None
-        edit1 = edit2 = None
+        p_prev = None
+        edit_prev = None
         accept = None
         fallback = None
+        route_logits = None
+        parents: Dict[int, torch.Tensor] = {}
+        edits: Dict[int, object] = {}
         readouts: Dict[str, object] = {}
-        for wave, jobs in enumerate(WAVES, 1):
+        for wave, jobs in enumerate(self._waves, 1):
             h_rows, real, groups, src_depths = bank.pack(
                 jobs, self.cfg.query_cap, precomputed=self._wave_tables_dev[wave - 1])
             out = self.shared.step(h_rows, src_depths, kv)
             out = torch.where(real[None, :, None], out, torch.zeros_like(out))
             bank.write_live(groups, out)
-
-            if wave == 2:
-                comp1, pdm1, pdms1, probs1 = self._readout(bank.h[1][:, :48], ego_token)
+            if wave not in self._round_triggers:
+                continue
+            k = self._round_triggers[wave]
+            if k == 1:
+                comp1, pdm1, pdms1, probs1 = self._readout(bank.h[1][:, :R], ego_token)
                 readouts["h1"] = (comp1, pdm1, pdms1, probs1)
+                if self.router_enabled:
+                    vr = bank.geometry_valid[:, :R].clone()
+                    denom = vr.sum(dim=1, keepdim=True).clamp(min=1).to(h0.dtype)
+                    pooled = (bank.h[1][:, :R] * vr[..., None]).sum(dim=1) / denom
+                    ego = ego_token.reshape(B, self.dim)
+                    route_logits = self.router_head(torch.cat([pooled, ego], dim=-1))
                 p1, fallback = self._select_parents(bank, pdms1, probs1)
-                hp1 = bank.h[1].gather(1, p1[:, :, None].expand(B, 8, self.dim))
-                pp1 = {k: v.gather(1, p1) for k, v in probs1.items()}
-                pdms_p1 = pdms1.gather(1, p1)
-                edit1 = self._edit_round(bank, p1, 0, hp1, pp1, pdms_p1, v0, None)
+                hp1 = bank.h[1].gather(1, p1[:, :, None].expand(B, P, self.dim))
+                pp1 = {kk: v.gather(1, p1) for kk, v in probs1.items()}
+                edit1 = self._edit_round(bank, p1, 0, hp1, pp1, pdms1.gather(1, p1), v0, None)
                 cvalid = (torch.isfinite(edit1["child"]).all(dim=(-1, -2))
                           & bank.geometry_valid.gather(1, p1))
                 c1_geom = edit1["child"].to(dtype)
-                bank.register(torch.arange(48, 56, device=device), c1_geom,
+                bank.register(torch.arange(R, R + P, device=device), c1_geom,
                               self._child_h0(c1_geom, hp1),
                               parents=p1, generation=1, geometry_valid=cvalid,
                               no_op=edit1["no_op"], branch=edit1["branch"])
-            elif wave == 4:
-                hp2 = bank.h[2].gather(1, p1[:, :, None].expand(B, 8, self.dim))
-                hc2 = bank.h[2][:, 48:56]
-                comp2p, pdm2p, pdms2p, probs2p = self._readout(hp2, ego_token)
-                comp2c, pdm2c, pdms2c, probs2c = self._readout(hc2, ego_token)
-                readouts["h2_parent"] = (comp2p, pdm2p, pdms2p, probs2p)
-                readouts["h2_child"] = (comp2c, pdm2c, pdms2c, probs2c)
-                parent_valid = bank.geometry_valid.gather(1, p1)
-                child_valid = bank.geometry_valid[:, 48:56]
-                p2, accept, delta_h2 = self._adjudicate(
-                    p1, probs2p, probs2c, pdms2p, pdms2c, child_valid,
-                    edit1["no_op"], parent_valid)
+                parents[1] = p1; edits[1] = edit1
+                p_prev = p1; edit_prev = edit1
+            else:
+                # round k>=2: adjudicate C_{k-1} (slots cstart..cstart+P) vs kept parents
+                cstart = R + (k - 2) * P
+                hp = bank.h[k].gather(1, p_prev[:, :, None].expand(B, P, self.dim))
+                hc = bank.h[k][:, cstart:cstart + P]
+                comp_p, pdm_p, pdms_p, probs_p = self._readout(hp, ego_token)
+                comp_c, pdm_c, pdms_c, probs_c = self._readout(hc, ego_token)
+                readouts[f"h{k}_parent"] = (comp_p, pdm_p, pdms_p, probs_p)
+                readouts[f"h{k}_child"] = (comp_c, pdm_c, pdms_c, probs_c)
+                parent_valid = bank.geometry_valid.gather(1, p_prev)
+                child_valid = bank.geometry_valid[:, cstart:cstart + P]
+                p_k, accept, delta_k = self._adjudicate(
+                    p_prev, probs_p, probs_c, pdms_p, pdms_c, child_valid,
+                    edit_prev["no_op"], parent_valid, child_start=cstart)
                 hist = {
-                    "edit_residual": edit1["delta_full"][..., [0, 3, 7, 8, 11, 15]],
-                    "delta_h2": delta_h2,
+                    "edit_residual": edit_prev["delta_full"][..., [0, 3, 7, 8, 11, 15]],
+                    "delta_h2": delta_k,
                     "accepted": accept,
-                    "rejected_delta": edit1["delta_full"],
+                    "rejected_delta": edit_prev["delta_full"],
                 }
-                hp2_keep = bank.h[2].gather(1, p2[:, :, None].expand(B, 8, self.dim))
-                # kept-parent probs: choose parent or child readout per slot
-                keep_child = accept
-                pp2 = {}
-                for k in COMPONENT_KEYS:
-                    pp2[k] = torch.where(keep_child, probs2c[k], probs2p[k])
-                pdms_keep = torch.where(keep_child, pdms2c, pdms2p)
+                hp_keep = bank.h[k].gather(1, p_k[:, :, None].expand(B, P, self.dim))
+                pp_keep = {kk: torch.where(accept, probs_c[kk], probs_p[kk]) for kk in COMPONENT_KEYS}
+                pdms_keep = torch.where(accept, pdms_c, pdms_p)
                 keep_finite = torch.isfinite(pdms_keep)
-                for k in COMPONENT_KEYS:
-                    keep_finite = keep_finite & torch.isfinite(pp2[k])
-                edit2 = self._edit_round(bank, p2, 1, hp2_keep, pp2, pdms_keep, v0, hist,
-                                         history_mask=keep_finite)
-                cvalid2 = (torch.isfinite(edit2["child"]).all(dim=(-1, -2))
-                           & bank.geometry_valid.gather(1, p2))
-                c2_geom = edit2["child"].to(dtype)
-                bank.register(torch.arange(56, 64, device=device), c2_geom,
-                              self._child_h0(c2_geom, hp2_keep),
-                              parents=p2, generation=2, geometry_valid=cvalid2,
-                              no_op=edit2["no_op"], branch=edit2["branch"])
+                for kk in COMPONENT_KEYS:
+                    keep_finite = keep_finite & torch.isfinite(pp_keep[kk])
+                edit_k = self._edit_round(bank, p_k, k - 1, hp_keep, pp_keep, pdms_keep, v0, hist,
+                                          history_mask=keep_finite)
+                cvalid_k = (torch.isfinite(edit_k["child"]).all(dim=(-1, -2))
+                            & bank.geometry_valid.gather(1, p_k))
+                ck_geom = edit_k["child"].to(dtype)
+                bank.register(torch.arange(R + (k - 1) * P, R + k * P, device=device), ck_geom,
+                              self._child_h0(ck_geom, hp_keep),
+                              parents=p_k, generation=k, geometry_valid=cvalid_k,
+                              no_op=edit_k["no_op"], branch=edit_k["branch"])
+                parents[k] = p_k; edits[k] = edit_k
+                p_prev = p_k; edit_prev = edit_k
 
-        comp3, pdm3, pdms3, probs3 = self._readout(bank.h[3], ego_token, pool=True)
-        readouts["h3"] = (comp3, pdm3, pdms3, probs3)
+        D = self.cfg.depth
+        comp3, pdm3, pdms3, probs3 = self._readout(bank.h[D], ego_token, pool=True)
+        readouts[f"h{D}"] = (comp3, pdm3, pdms3, probs3)
+        readouts["final"] = (comp3, pdm3, pdms3, probs3)
         final_valid = bank.geometry_valid & torch.isfinite(pdm3)
+        route = None
+        if self.router_enabled and route_logits is not None:
+            route = route_logits.argmax(dim=1)
+            final_valid = final_valid & (bank.generation <= route[:, None])
         masked_score = pdm3.masked_fill(~final_valid, -float("inf"))
         emergency = ~final_valid.any(dim=1)
         selected = masked_score.argmax(dim=1)
@@ -766,9 +909,12 @@ class LoopEvolution(nn.Module):
             "geometry_valid": bank.geometry_valid,
             "no_op": bank.no_op,
             "branch": bank.branch,
-            "p1": p1, "p2": p2, "accept": accept,
+            "p1": parents.get(1), "p2": parents.get(2), "accept": accept,
             "fallback_scene": fallback,
             "emergency": emergency,
-            "edit1": edit1, "edit2": edit2,
+            "edit1": edits.get(1), "edit2": edits.get(2),
+            "parents": parents, "edits": edits,
             "readouts": readouts,
+            "route_logits": route_logits,
+            "route": route,
         }

@@ -42,7 +42,7 @@ def migrate_official_to_loop(model, checkpoint_path: str) -> dict:
         if key.startswith("loop_evolution.shared."):
             continue
         if key == "init_feature.weight":
-            mapping[key] = src[key][:48].clone()
+            mapping[key] = src[key][:dst[key].shape[0]].clone()
         elif key in src and src[key].shape == dst[key].shape:
             mapping[key] = src[key].clone()
 

@@ -93,6 +93,11 @@ class LoopEvolutionLoss(nn.Module):
                  edit_min_gain: float = 0.001,
                  gain_weight: float = 0.1,
                  self_imitation_weight: float = 0.0,
+                 distill_anchor_weight: float = 0.0,
+                 router_weight: float = 0.0,
+                 router_margin: float = 0.01,
+                 anti_override_weight: float = 0.0,
+                 distill_easy_thr: float = 0.0,
                  **kwargs):
         super().__init__()
         self.trajectory_weight = trajectory_weight
@@ -108,6 +113,11 @@ class LoopEvolutionLoss(nn.Module):
         self.edit_min_gain = edit_min_gain
         self.gain_weight = gain_weight
         self.self_imitation_weight = self_imitation_weight
+        self.distill_anchor_weight = distill_anchor_weight
+        self.router_weight = router_weight
+        self.router_margin = router_margin
+        self.anti_override_weight = anti_override_weight
+        self.distill_easy_thr = distill_easy_thr
 
     def diversity_loss(self, proposals: torch.Tensor) -> torch.Tensor:
         dist = torch.linalg.norm(proposals[:, :, None] - proposals[:, None], dim=-1, ord=1).mean(-1)
@@ -141,21 +151,43 @@ class LoopEvolutionLoss(nn.Module):
         comp3 = pred["pred_logit"]
         h3_loss, h3_parts = six_head_bce(comp3, raw, label_ok)
 
-        # ---- h1 exit: 48 roots ----
-        comp1, _, _, _ = readouts["h1"]
-        h1_loss, _ = six_head_bce(comp1, raw[:, :48], label_ok[:, :48])
-
-        # ---- h2 exit: 8 parents (p1) + 8 C1 children ----
-        p1 = pred["p1"]
         B = proposals.shape[0]
-        parent_idx = p1[:, :, None].expand(B, 8, 7)
-        raw_parent = raw.gather(1, parent_idx)
-        ok_parent = label_ok.gather(1, p1)
-        comp2p, _, _, _ = readouts["h2_parent"]
-        comp2c, _, _, _ = readouts["h2_child"]
-        h2p_loss, _ = six_head_bce(comp2p, raw_parent, ok_parent)
-        h2c_loss, _ = six_head_bce(comp2c, raw[:, 48:56], label_ok[:, 48:56])
-        h2_loss = 0.5 * (h2p_loss + h2c_loss)
+        pool = proposals.shape[1]
+        edits = pred.get("edits")
+        if not edits:
+            edits = {k: pred[f"edit{k}"] for k in (1, 2) if pred.get(f"edit{k}") is not None}
+        parents_map = pred.get("parents")
+        if not parents_map:
+            parents_map = {k: pred[f"p{k}"] for k in (1, 2) if pred.get(f"p{k}") is not None}
+        rounds = sorted(edits.keys())
+        n_rounds = max(len(rounds), 1)
+        p1 = parents_map.get(1, pred.get("p1"))
+        P = p1.shape[1]
+        n_roots = pool - n_rounds * P
+
+        # ---- h1 exit: roots ----
+        comp1, _, _, _ = readouts["h1"]
+        h1_loss, _ = six_head_bce(comp1, raw[:, :n_roots], label_ok[:, :n_roots])
+
+        # ---- h{k} exits (k>=2): kept parents p_{k-1} + C_{k-1} children ----
+        h2_loss = raw.sum() * 0.0
+        n_exit = 0
+        for k in range(2, n_rounds + 1):
+            pk, ck = f"h{k}_parent", f"h{k}_child"
+            if pk not in readouts or ck not in readouts or (k - 1) not in parents_map:
+                continue
+            p_prev = parents_map[k - 1]
+            raw_parent = raw.gather(1, p_prev[:, :, None].expand(B, P, 7))
+            ok_parent = label_ok.gather(1, p_prev)
+            comp_kp, _, _, _ = readouts[pk]
+            comp_kc, _, _, _ = readouts[ck]
+            cstart = n_roots + (k - 2) * P
+            hkp, _ = six_head_bce(comp_kp, raw_parent, ok_parent)
+            hkc, _ = six_head_bce(comp_kc, raw[:, cstart:cstart + P], label_ok[:, cstart:cstart + P])
+            h2_loss = h2_loss + 0.5 * (hkp + hkc)
+            n_exit += 1
+        if n_exit > 0:
+            h2_loss = h2_loss / n_exit
 
         # ---- rank loss at h3 (valid pairs with true-score gap > tol) ----
         true_pdms = raw[..., 6]
@@ -170,26 +202,42 @@ class LoopEvolutionLoss(nn.Module):
         has = cnt > 0
         rank_loss = per_scene[has].mean() if bool(has.any()) else _zero_like(pred_pdms)
 
+        # ---- Conservative Anti-Override: penalize the student for over-rating a child
+        # that the oracle says is NOT better than the best root (core fix for OOD child
+        # inflation). Doubled when the best root is already good (true>=0.9). ----
+        anti_override = _zero_like(pred_pdms)
+        if self.anti_override_weight > 0 and pool > n_roots:
+            rt = raw[..., 6][:, :n_roots].masked_fill(~label_ok[:, :n_roots], -float("inf"))
+            best_root_true = rt.amax(dim=1)
+            rp = pred_pdms[:, :n_roots].masked_fill(~label_ok[:, :n_roots], -float("inf"))
+            best_root_pred = rp.amax(dim=1)
+            child_true = raw[..., 6][:, n_roots:]
+            child_pred = pred_pdms[:, n_roots:]
+            child_ok = label_ok[:, n_roots:] & torch.isfinite(child_true)
+            not_better = child_true <= best_root_true[:, None] + 0.01
+            overrate = child_pred > best_root_pred[:, None] - self.rank_margin
+            penal = child_ok & not_better & overrate & torch.isfinite(best_root_true[:, None])
+            hinge = F.relu(child_pred - best_root_pred[:, None] + self.rank_margin)
+            w = torch.where(best_root_true[:, None] >= 0.9, 2.0, 1.0) * self.anti_override_weight
+            elem = hinge * penal * w
+            cnt = penal.sum(dim=1)
+            ps = elem.sum(dim=1) / cnt.clamp(min=1)
+            hasp = cnt > 0
+            anti_override = ps[hasp].mean() if bool(hasp.any()) else _zero_like(pred_pdms)
+
         # ---- gain loss: BOTH attempted drafts per parent, online relabeling ----
-        # Plan §7.2 stage C semantics (online version): the gain head must see drafts
-        # its own prefilter rejected, including descending ones. Invalid drafts are
-        # replaced by the parent geometry for oracle safety and masked out of the
-        # loss (no fabricated execution scores). Submitted children are included,
-        # so they are not weighted twice.
-        gain_anchor = _zero_like(pred_pdms)
-        for round_key in ("edit1", "edit2"):
-            if pred[round_key] is not None:
-                gain_anchor = gain_anchor + pred[round_key]["gain_pred"].sum() * 0.0
+        gain_anchor = raw.sum() * 0.0
+        for k in rounds:
+            gain_anchor = gain_anchor + edits[k]["gain_pred"].sum() * 0.0
         gain_loss = gain_anchor
-        nb = pred["edit1"]["gains_both"].shape[2] if pred["edit1"] is not None else 2
-        Pn = 8 * nb
+        nb = edits[rounds[0]]["gains_both"].shape[2] if rounds else 2
+        Pn = P * nb
         draft_geoms, draft_masks, parent_ids = [], [], []
-        for round_key, parents in (("edit1", pred["p1"]), ("edit2", pred["p2"])):
-            edit = pred[round_key]
-            if edit is None:
-                continue
+        for k in rounds:
+            edit = edits[k]
+            parents = parents_map[k]
             parent_geom = proposals.gather(
-                1, parents[:, :, None, None].expand(B, 8, 8, 3))
+                1, parents[:, :, None, None].expand(B, P, 8, 3))
             exec_mask = edit["attempted_exec"]
             safe = torch.where(exec_mask[:, :, :, None, None],
                                edit["children_both"], parent_geom[:, :, None])
@@ -197,7 +245,7 @@ class LoopEvolutionLoss(nn.Module):
             draft_masks.append(exec_mask.reshape(B, Pn))
             parent_ids.append(parents)
         if draft_geoms:
-            drafts = torch.cat(draft_geoms, dim=1)  # [B,2*Pn,8,3]
+            drafts = torch.cat(draft_geoms, dim=1)  # [B,n_rounds*Pn,8,3]
             _, _, draft_raw, _, _, _ = scoring_function(targets, drafts, test=False)
             draft_raw = draft_raw.detach().clone()
             draft_ok = label_validity(draft_raw)
@@ -211,12 +259,7 @@ class LoopEvolutionLoss(nn.Module):
                 draft_raw[..., 1] - par_raw[..., 1],
                 draft_raw[..., 3] - par_raw[..., 3],
             ], dim=-1)
-            gains_both = torch.cat([
-                pred["edit1"]["gains_both"].reshape(B, Pn, 4) if pred["edit1"] is not None
-                else torch.zeros(B, Pn, 4, device=proposals.device),
-                pred["edit2"]["gains_both"].reshape(B, Pn, 4) if pred["edit2"] is not None
-                else torch.zeros(B, Pn, 4, device=proposals.device),
-            ], dim=1)
+            gains_both = torch.cat([edits[k]["gains_both"].reshape(B, Pn, 4) for k in rounds], dim=1)
             elem = F.smooth_l1_loss(gains_both.float(), actual, reduction="none").mean(-1) * mask
             cntg = mask.sum(dim=1)
             ps = elem.sum(dim=1) / cntg.clamp(min=1)
@@ -232,16 +275,15 @@ class LoopEvolutionLoss(nn.Module):
         # one-to-one matching of beneficial edits). This gives the edit head a
         # gradient toward larger beneficial edits instead of collapsing to zero.
         edit_loss = _zero_like(pred_pdms)
-        for round_key in ("edit1", "edit2"):
-            if pred[round_key] is not None:
-                edit_loss = edit_loss + pred[round_key]["submitted_nodes"].sum() * 0.0
+        for k in rounds:
+            edit_loss = edit_loss + edits[k]["submitted_nodes"].sum() * 0.0
         edit_targets = pred.get("edit_targets")
         if edit_targets is not None:
             terms = []
-            for round_key in ("edit1", "edit2"):
-                tgt = edit_targets.get(round_key)
-                edit = pred[round_key]
-                if tgt is None or edit is None:
+            for k in rounds:
+                tgt = edit_targets.get(f"edit{k}")
+                edit = edits[k]
+                if tgt is None:
                     continue
                 nodes = tgt["nodes"]
                 vmask = tgt["valid"]
@@ -254,12 +296,8 @@ class LoopEvolutionLoss(nn.Module):
             if terms:
                 edit_loss = edit_loss + torch.stack(terms).mean()
         elif draft_geoms:
-            # ONLINE edit supervision (iteration 2). Primary dense target: the human
-            # GT control residual (GT - parent), clamped to the reachable edit domain
-            # — plan §7.2 "supervise control residuals of beneficial reconstructable
-            # edits". Top-8 parents are near-optimal, so oracle-mined beneficial drafts
-            # are rare; GT gives every scene a positive direction. Secondary: any
-            # oracle-verified draft beating its parent by edit_min_gain overrides GT.
+            # ONLINE edit supervision: dense GT control residual (GT - parent) clamped to
+            # the reachable edit domain, overridden by any oracle-verified beneficial draft.
             from navsim.agents.drivoR.trajectory_edit import extract_controls, EditThresholds
             th = EditThresholds(**{k: float(v) for k, v in
                                    (config.get("loop_evolution", {}).get("edit", {}) or {}).items()})
@@ -267,44 +305,47 @@ class LoopEvolutionLoss(nn.Module):
             gt_geom = targets["trajectory"][:, None].float()
             a_gt, k_gt, _, gt_editable = extract_controls(gt_geom, v0, th)
             edit_terms = []
-            draft_pdms = draft_raw[..., 6].reshape(B, 2, 8, nb)
-            draft_ok_r = draft_ok.reshape(B, 2, 8, nb)
-            exec_r = torch.cat(draft_masks, dim=1).reshape(B, 2, 8, nb)
-            for r, (round_key, parents) in enumerate((("edit1", pred["p1"]), ("edit2", pred["p2"]))):
-                edit = pred[round_key]
-                if edit is None:
-                    continue
+            NR = len(rounds)
+            draft_pdms = draft_raw[..., 6].reshape(B, NR, P, nb)
+            draft_ok_r = draft_ok.reshape(B, NR, P, nb)
+            exec_r = torch.cat(draft_masks, dim=1).reshape(B, NR, P, nb)
+            for r, k in enumerate(rounds):
+                edit = edits[k]
+                parents = parents_map[k]
                 par_geom = proposals.gather(
-                    1, parents[:, :, None, None].expand(B, 8, 8, 3)).float()
+                    1, parents[:, :, None, None].expand(B, P, 8, 3)).float()
                 a_par, k_par, _, par_editable = extract_controls(par_geom, v0, th)
                 da = (a_gt[:, 0][:, None, :] - a_par).clamp(-th.max_delta_a, th.max_delta_a)
                 dk = (k_gt[:, 0][:, None, :] - k_par).clamp(-th.max_delta_kappa, th.max_delta_kappa)
                 full = torch.cat([da, dk], dim=-1)  # [B,8,16]
                 gt_nodes = full[..., [0, 3, 7, 8, 11, 15]]  # [B,8,6]
-                usable = par_editable & gt_editable[:, 0][:, None]
+                # GT fallback only when the parent is within the trust region of GT
+                # (avoids dragging far/multi-modal parents toward a mismatched GT edit).
+                gt_dist = (par_geom - gt_geom).abs().mean(dim=(-1, -2))
+                gt_close = gt_dist < th.trust_radius
                 par_pdms = raw[..., 6].gather(1, parents)
                 beneficial = exec_r[:, r] & draft_ok_r[:, r] & \
                     (draft_pdms[:, r] > par_pdms[:, :, None] + self.edit_min_gain)
                 has_b = beneficial.any(dim=-1)
                 masked_pdms = draft_pdms[:, r].masked_fill(~beneficial, -float("inf"))
                 best_br = masked_pdms.argmax(dim=-1)
-                nodes_both = edit["nodes_both"]  # [B,8,2,6]
+                nodes_both = edit["nodes_both"]  # [B,8,nb,6]
                 draft_target = nodes_both.gather(
-                    2, best_br[:, :, None, None].expand(B, 8, 1, 6)).squeeze(2).detach()
+                    2, best_br[:, :, None, None].expand(B, P, 1, 6)).squeeze(2).detach()
                 target = torch.where(has_b[:, :, None], draft_target, gt_nodes)
-                usable = usable | has_b
-                # one-to-one min-cost matching: closer branch learns the target,
-                # the other learns zero edit (plan: feasible alternative / zero edit)
+                usable = (par_editable & gt_editable[:, 0][:, None] & gt_close) | has_b
                 dist = (nodes_both - target[:, :, None, :]).pow(2).sum(-1)  # [B,8,nb]
                 matched = dist.argmin(dim=-1)
-                zero = torch.zeros_like(target)
-                tgt_per_branch = torch.where(
-                    matched[:, :, None, None] == torch.arange(nb, device=proposals.device)[None, None, :, None],
-                    target[:, :, None, :], zero[:, :, None, :])
-                elem = F.smooth_l1_loss(nodes_both, tgt_per_branch, reduction="none").mean(-1)
-                elem = elem * usable[:, :, None]
-                cnte = usable.sum(dim=1)
-                ps = elem.sum(dim=(1, 2)) / (cnte * nb).clamp(min=1)
+                # AWR / top-1 masked: supervise the matched branch AND any beneficial
+                # branch toward the target; NEVER regress non-winning branches to zero
+                # (the old zero-collapse killed branch diversity => n_branches scaled badly).
+                branch_mask = (matched[:, :, None] == torch.arange(nb, device=proposals.device)[None, None, :]) | beneficial
+                bmask = usable[:, :, None] & branch_mask
+                elem = F.smooth_l1_loss(nodes_both, target[:, :, None, :].expand_as(nodes_both),
+                                        reduction="none").mean(-1)
+                elem = elem * bmask
+                cnte = bmask.sum(dim=(1, 2))
+                ps = elem.sum(dim=(1, 2)) / cnte.clamp(min=1)
                 if bool((cnte > 0).any()):
                     edit_terms.append(ps[cnte > 0].mean())
             if edit_terms:
@@ -332,7 +373,62 @@ class LoopEvolutionLoss(nn.Module):
                 + self.rank_weight * rank_loss
                 + self.edit_weight * edit_loss
                 + self.gain_weight * gain_loss
-                + self.self_imitation_weight * self_imi_loss)
+                + self.self_imitation_weight * self_imi_loss
+                + anti_override)
+
+        # ---- distillation anchor: keep root scoring calibrated to pretrained teacher ----
+        # Oracle-gated easy-root distillation: when distill_easy_thr>0, only pull the
+        # student's EASY roots (oracle PDMS > thr) toward the teacher, preserving easy
+        # calibration while leaving hard roots free to generalize (Loop hard-scene红利).
+        distill_loss = _zero_like(pred_pdms)
+        if self.distill_anchor_weight > 0 and "root_teacher_logit" in pred:
+            teacher = pred["root_teacher_logit"]
+            student_roots = {k: pred["pred_logit"][k][:, :n_roots] for k in teacher}
+            if self.distill_easy_thr > 0:
+                easy = (raw[..., 6][:, :n_roots] > self.distill_easy_thr) & label_ok[:, :n_roots]
+                if bool(easy.any()):
+                    distill_loss = torch.stack([
+                        F.mse_loss(student_roots[k][easy], teacher[k].detach()[easy])
+                        for k in teacher]).mean()
+            else:
+                distill_loss = torch.stack([
+                    F.mse_loss(student_roots[k], teacher[k].detach()) for k in teacher]).mean()
+            loss = loss + self.distill_anchor_weight * distill_loss
+
+        # ---- Loop router: learn per-scene how many evolution rounds are worth running ----
+        # Oracle-gain labels from the executed pool's true PDMS (raw[...,6], normalized
+        # [0,1]): gain1 = best(roots+C1) - best(roots); gain2 = best(pool) - best(roots+C1).
+        # route 0 if gain1<=eps (preserve/baseline), 1 if gain2<=eps, else 2. The router
+        # thus learns WHICH scenes benefit from evolution and HOW DEEP — a data-flywheel
+        # control signal, supervised by the same oracle that drives the gain/edit heads.
+        router_loss = _zero_like(pred_pdms)
+        route_acc = _zero_like(pred_pdms)
+        route_frac = torch.zeros(3, device=proposals.device)
+        if self.router_weight > 0 and pred.get("route_logits") is not None:
+            true = raw[..., 6]
+
+            def _best(end):
+                t = true[:, :end].masked_fill(~label_ok[:, :end], -float("inf"))
+                return t.amax(dim=1)
+
+            root_best = _best(n_roots)
+            c1_best = _best(n_roots + P)
+            c2_best = _best(pool)
+            has = label_ok.any(dim=1)
+            gain1 = c1_best - root_best
+            gain2 = c2_best - c1_best
+            eps = self.router_margin
+            label = torch.where(gain1 <= eps, torch.zeros_like(gain1),
+                                torch.where(gain2 <= eps, torch.ones_like(gain1),
+                                            torch.full_like(gain1, 2.0))).long()
+            rl = pred["route_logits"]
+            if bool(has.any()):
+                router_loss = F.cross_entropy(rl[has].float(), label[has])
+                loss = loss + self.router_weight * router_loss
+                with torch.no_grad():
+                    pr = rl[has].argmax(dim=1)
+                    route_acc = (pr == label[has]).float().mean()
+                    route_frac = torch.bincount(pr, minlength=3).float() / float(has.sum())
 
         # ---- diagnostics ----
         selected = pred["selected"]
@@ -352,7 +448,7 @@ class LoopEvolutionLoss(nn.Module):
             else _zero_like(pred_pdms)
         accept = pred["accept"]
         accept_rate = accept.float().mean() if accept is not None else _zero_like(pred_pdms)
-        no_op_rate = pred["no_op"][:, 48:].float().mean()
+        no_op_rate = pred["no_op"][:, n_roots:].float().mean()
         fallback_rate = pred["fallback_scene"].float().mean()
 
         loss_dict = {
@@ -362,9 +458,16 @@ class LoopEvolutionLoss(nn.Module):
             "h1_score_loss": h1_loss,
             "h2_score_loss": h2_loss,
             "rank_loss": rank_loss,
+            "anti_override": anti_override,
             "edit_loss": edit_loss,
             "gain_loss": gain_loss,
             "self_imi_loss": self_imi_loss,
+            "distill_loss": distill_loss,
+            "router_loss": router_loss,
+            "route_acc": route_acc,
+            "route0_frac": route_frac[0],
+            "route1_frac": route_frac[1],
+            "route2_frac": route_frac[2],
             "score": score,
             "best_score": best_score,
             "subset_max": subset_max,

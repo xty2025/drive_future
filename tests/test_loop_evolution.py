@@ -184,6 +184,23 @@ def test_independent_scorer_wave_matches_reference():
         assert loop.shared.blocks[d].q_proj.weight.grad.abs().sum() > 0
 
 
+def test_additive_evolution_pool80():
+    cfg = LoopConfig(n_roots=64, parent_slots=8, n_branches=4, scorer_mode="shared")
+    loop = build_loop(seed=3, loop_cfg=cfg)
+    g = torch.Generator().manual_seed(7)
+    proposals = torch.randn(2, 64, 8, 3, generator=g) * 0.3
+    scene = torch.randn(2, 8, DIM, generator=g)
+    ego = torch.randn(2, 1, DIM, generator=g)
+    v0 = torch.rand(2, generator=g) * 5 + 1
+    with torch.no_grad():
+        out = loop(proposals, scene, ego, v0)
+    assert out["proposals"].shape == (2, 80, 8, 3)  # 64 roots + 8 C1 + 8 C2 (additive)
+    assert torch.isfinite(out["pdm_score"]).all()
+    assert out["pdm_score"].shape == (2, 80)
+    # all 64 roots preserved in pool (coverage/generalization)
+    assert torch.allclose(out["proposals"][:, :64], proposals, atol=1e-5)
+
+
 def test_padding_width_invariance():
     proposals, scene, ego, v0 = inputs(B=2, seed=11)
     outs = []
@@ -419,6 +436,159 @@ def test_loss_forward_shapes_and_edit_signal():
     assert out["edit_loss"].item() > 0  # GT-based dense edit signal must fire
     out["loss"].backward()
     assert edit["nodes_both"].grad is not None and edit["nodes_both"].grad.abs().sum() > 0
+
+
+def test_router_zero_init_preserves_roots():
+    cfg = LoopConfig(n_roots=64, parent_slots=8, n_branches=4, router_enabled=True)
+    loop = build_loop(seed=3, loop_cfg=cfg)
+    g = torch.Generator().manual_seed(7)
+    proposals = torch.randn(2, 64, 8, 3, generator=g) * 0.3
+    scene = torch.randn(2, 8, DIM, generator=g)
+    ego = torch.randn(2, 1, DIM, generator=g)
+    v0 = torch.rand(2, generator=g) * 5 + 1
+    with torch.no_grad():
+        out = loop(proposals, scene, ego, v0)
+    assert out["route_logits"].shape == (2, 3)
+    # zero-init router => route 0 (preserve) => selection restricted to roots
+    assert bool((out["route"] == 0).all())
+    assert bool((out["selected"] < 64).all())
+    root_masked = out["pdm_score"][:, :64].masked_fill(
+        ~out["geometry_valid"][:, :64], -float("inf"))
+    assert torch.equal(out["selected"], root_masked.argmax(dim=1))
+
+
+def test_router_disabled_returns_none():
+    loop = build_loop(seed=3, loop_cfg=LoopConfig(n_roots=64, parent_slots=8, n_branches=4))
+    g = torch.Generator().manual_seed(7)
+    proposals = torch.randn(2, 64, 8, 3, generator=g) * 0.3
+    scene = torch.randn(2, 8, DIM, generator=g)
+    ego = torch.randn(2, 1, DIM, generator=g)
+    v0 = torch.rand(2, generator=g) * 5 + 1
+    with torch.no_grad():
+        out = loop(proposals, scene, ego, v0)
+    assert out["route_logits"] is None and out["route"] is None
+    assert not hasattr(loop, "router_head")
+
+
+def test_router_gradient_flow():
+    cfg = LoopConfig(n_roots=64, parent_slots=8, n_branches=4, router_enabled=True)
+    loop = build_loop(seed=9, loop_cfg=cfg)
+    loop.train()
+    g = torch.Generator().manual_seed(4)
+    proposals = torch.randn(2, 64, 8, 3, generator=g) * 0.3
+    scene = torch.randn(2, 8, DIM, generator=g)
+    ego = torch.randn(2, 1, DIM, generator=g)
+    v0 = torch.rand(2, generator=g) * 5 + 1
+    out = loop(proposals, scene, ego, v0)
+    out["route_logits"].sum().backward()
+    # output layer learns first (zero-init); gradient must reach the router head
+    assert loop.router_head[-1].weight.grad.abs().sum() > 0
+
+
+def test_router_oracle_labels_and_loss():
+    from navsim.agents.drivoR.layers.losses.loop_evolution_loss import LoopEvolutionLoss
+    B, pool, P = 2, 64, 8
+    g = torch.Generator().manual_seed(5)
+    props = torch.randn(B, pool, 8, 3, generator=g) * 0.3
+    comp = {k: torch.randn(B, pool, generator=g) for k in COMPONENT_KEYS}
+    comp8 = {k: torch.randn(B, P, generator=g) for k in COMPONENT_KEYS}
+    comp48 = {k: torch.randn(B, 48, generator=g) for k in COMPONENT_KEYS}
+    pdm = torch.randn(B, pool, generator=g)
+    edit = {
+        "gain_pred": torch.randn(B, P, 4, generator=g) * 0.1,
+        "gains_both": torch.randn(B, P, 2, 4, generator=g) * 0.1,
+        "nodes_both": torch.randn(B, P, 2, 6, generator=g) * 0.1,
+        "children_both": torch.randn(B, P, 2, 8, 3, generator=g) * 0.3,
+        "attempted_exec": torch.ones(B, P, 2, dtype=torch.bool),
+        "no_op": torch.zeros(B, P, dtype=torch.bool),
+        "submitted_nodes": torch.randn(B, P, 6, generator=g) * 0.1,
+        "child": torch.randn(B, P, 8, 3, generator=g) * 0.3,
+        "delta_full": torch.zeros(B, P, 16),
+    }
+    # scene0: roots 0.5, C1 0.6, C2 0.9 -> gain1>eps, gain2>eps -> route 2
+    # scene1: all 0.7 -> gain1=gain2=0 -> route 0
+    true = torch.full((B, pool), 0.7)
+    true[0, :48] = 0.5
+    true[0, 48:56] = 0.6
+    true[0, 56:64] = 0.9
+    route_logits = torch.zeros(B, 3, requires_grad=True)
+
+    def one_hot(labels):
+        t = torch.zeros(B, 3)
+        t[torch.arange(B), labels] = 10.0
+        return t.requires_grad_(True)
+
+    pred = {
+        "proposals": props,
+        "proposal_list": [torch.randn(B, 48, 8, 3, generator=g) * 0.3 for _ in range(5)],
+        "pred_logit": comp, "pdm_score": pdm, "pred_pdms": pdm.exp(),
+        "selected": torch.zeros(B, dtype=torch.long),
+        "generation": torch.zeros(B, pool, dtype=torch.long),
+        "parent_id": torch.full((B, pool), -1, dtype=torch.long),
+        "geometry_valid": torch.ones(B, pool, dtype=torch.bool),
+        "no_op": torch.zeros(B, pool, dtype=torch.bool),
+        "p1": torch.arange(P)[None].expand(B, P),
+        "p2": torch.arange(P)[None].expand(B, P),
+        "accept": torch.zeros(B, P, dtype=torch.bool),
+        "fallback_scene": torch.zeros(B, dtype=torch.bool),
+        "emergency": torch.zeros(B, dtype=torch.bool),
+        "v0": torch.tensor([5.0, 3.0]),
+        "readouts": {"h1": (comp48, pdm[:, :48], pdm[:, :48].exp(), {k: v.sigmoid() for k, v in comp48.items()}),
+                     "h2_parent": (comp8, pdm[:, :P], pdm[:, :P].exp(), {k: v.sigmoid() for k, v in comp8.items()}),
+                     "h2_child": (comp8, pdm[:, :P], pdm[:, :P].exp(), {k: v.sigmoid() for k, v in comp8.items()})},
+        "edit1": edit, "edit2": edit,
+        "route_logits": route_logits,
+    }
+    targets = {"trajectory": torch.randn(B, 8, 3, generator=g) * 0.3, "token": ["a" * 16, "b" * 16]}
+
+    def fake_score(t, p, test=False):
+        n = p.shape[1]
+        s = torch.full((B, n, 7), 0.8)
+        s[..., 6] = true if n == pool else torch.full((B, n), 0.8)
+        return s[..., 6], s[..., 6].amax(1), s, None, None, None
+
+    cfg = OmegaConf.create({"loop_evolution": {"edit": {}}})
+    loss = LoopEvolutionLoss(router_weight=0.5, router_margin=0.01)
+    # correct one-hot routing => route_acc 1.0; gradient reaches route_logits
+    pred["route_logits"] = one_hot(torch.tensor([2, 0]))
+    out = loss(targets, pred, cfg, fake_score)
+    assert out["route_acc"].item() == 1.0
+    assert out["router_loss"].item() >= 0
+    out["loss"].backward()
+    assert pred["route_logits"].grad is not None and pred["route_logits"].grad.abs().sum() > 0
+    # wrong routing => route_acc 0.0
+    pred["route_logits"] = one_hot(torch.tensor([0, 2]))
+    out2 = loss(targets, pred, cfg, fake_score)
+    assert out2["route_acc"].item() == 0.0
+
+
+def test_three_round_evolution():
+    cfg = LoopConfig(n_roots=64, parent_slots=8, n_branches=4, repair_rounds=3,
+                     scorer_mode="shared")
+    assert cfg.depth == 4 and cfg.pool == 88
+    loop = build_loop(seed=3, loop_cfg=cfg)
+    g = torch.Generator().manual_seed(7)
+    proposals = torch.randn(2, 64, 8, 3, generator=g) * 0.3
+    scene = torch.randn(2, 8, DIM, generator=g)
+    ego = torch.randn(2, 1, DIM, generator=g)
+    v0 = torch.rand(2, generator=g) * 5 + 1
+    with torch.no_grad():
+        out = loop(proposals, scene, ego, v0)
+    assert out["proposals"].shape == (2, 88, 8, 3)  # 64 roots + 3*8 children
+    assert out["pdm_score"].shape == (2, 88)
+    assert torch.isfinite(out["pdm_score"]).all()
+    assert len(out["edits"]) == 3 and len(out["parents"]) == 3
+    assert torch.allclose(out["proposals"][:, :64], proposals, atol=1e-5)
+    assert bool((out["generation"][:, 80:88] == 3).all())
+    # every wave respects the query cap
+    for jobs in loop._waves:
+        assert sum(e - s for (s, e, _) in jobs) <= cfg.query_cap
+    loop.train()
+    out = loop(proposals, scene, ego, v0)
+    (out["pdm_score"].sum() + out["edits"][3]["gain_pred"].sum()).backward()
+    assert loop.edit_mlp[0].weight.grad.abs().sum() > 0
+    assert loop.round_embedding.grad is not None
+    assert loop.round_embedding.grad[2].abs().sum() > 0  # round-3 embedding trained
 
 
 def test_migration_from_official_state():

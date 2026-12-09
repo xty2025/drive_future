@@ -7,6 +7,7 @@ warm-start training). Evaluation keeps the upstream initialize() path unchanged.
 """
 from __future__ import annotations
 
+import copy
 import logging
 
 from .drivor_agent import DrivoRAgent, LitProgressBar
@@ -34,13 +35,48 @@ class DrivoRLoopEvolutionAgent(DrivoRAgent):
         # generalization. Trainable: pos_embed, scorer heads, loop_evolution modules.
         if bool(config.get("loop_evolution", {}).get("freeze_generator", False)):
             frozen_prefixes = ("image_backbone.", "scene_embeds", "hist_encoding.",
-                               "trajectory_decoder.", "traj_head.", "init_feature.")
+                               "trajectory_decoder.", "traj_head.", "init_feature.",
+                               "pos_embed.")
             n = 0
             for name, p in self._drivor_model.named_parameters():
                 if name.startswith(frozen_prefixes):
                     p.requires_grad_(False)
                     n += p.numel()
             logger.info("[loop-agent] freeze_generator: froze %d params", n)
+        # Iteration 33: distillation anchor — frozen pretrained scorer teacher to keep
+        # root-candidate scoring calibrated (prevents easy-scene drift during retraining).
+        daw = float(config.get("loop_evolution", {}).get("distill_anchor_weight", 0.0))
+        if daw > 0:
+            m = self._drivor_model
+            if getattr(m, "final_scorer_official", False):
+                m.teacher_scorer_attention = copy.deepcopy(m.scorer_attention)
+            else:
+                # fso=false: the loop shared block does scoring. Build a standalone
+                # official-architecture teacher and load pretrained scorer_attention
+                # weights from warm-start, to anchor easy-root calibration.
+                import torch
+                from .transformer_decoder import TransformerDecoderScorer
+                m.teacher_scorer_attention = TransformerDecoderScorer(
+                    num_layers=config.scorer_ref_num, d_model=config.tf_d_model,
+                    proj_drop=0.1, drop_path=0.2, config=config)
+                if warmstart_path:
+                    payload = torch.load(warmstart_path, map_location="cpu", weights_only=True)
+                    state = payload["state_dict"] if isinstance(payload, dict) and "state_dict" in payload else payload
+                    tsd = {}
+                    for k, v in state.items():
+                        kk = k.split("_drivor_model.")[-1]
+                        if kk.startswith("scorer_attention."):
+                            tsd[kk[len("scorer_attention."):]] = v
+                    m.teacher_scorer_attention.load_state_dict(tsd, strict=False)
+            m.teacher_scorer = copy.deepcopy(m.scorer)
+            for p in m.teacher_scorer_attention.parameters():
+                p.requires_grad_(False)
+            for p in m.teacher_scorer.parameters():
+                p.requires_grad_(False)
+            m.teacher_scorer_attention.eval()
+            m.teacher_scorer.eval()
+            logger.info("[loop-agent] distill anchor: frozen scorer teacher created (fso=%s)",
+                        getattr(m, "final_scorer_official", False))
 
     def get_training_callbacks(self):
         # Iteration 10: single per-epoch checkpoint callback (keep every epoch so the

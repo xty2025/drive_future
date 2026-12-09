@@ -1,77 +1,96 @@
-# DrivoR Loop Evolution — 最终方案与工程指南
+# DrivoR Loop Evolution — 要求、尝试结论与工程指南
 
-代码：本仓库（valeoai/DrivoR @ fc6e5aa 基础 + Loop Evolution）。最终配置见
+代码：本仓库（valeoai/DrivoR @ fc6e5aa 基础 + Loop Evolution）。配置见
 `navsim/planning/script/config/common/agent/drivoR_loop_evolution.yaml`。
 
-## 1. 最终架构（~41.6M 参数，+2% vs DrivoR；FLOPs 1.00×）
+---
 
-数据流：
-```
-4路图像(672×1148) → ① DINOv2 ViT-S+LoRA(12块,冻结) → 64场景token
-                  → ② 生成器(trajectory_decoder 4块+5 traj_head,冻结) → 48条初始轨迹
-                  → ③ Loop进化(1共享块×3深度,7波×宽32) → 64条进化候选
-                  → ④ 终排(scorer_attention 4独立块+6分项头) → pdm_score → 选优
-```
+## 0. 用户要求（最高优先，下一个 agent 必须遵守）
 
-- **③ Loop 本体**：`loop_evolution.py` 的 `SharedCandidateBlock`（cross-attn+FFN，无候选 self-attn），
-  单块复用 3 深度（h0→h1→h2→h3），权重共享递推。`WAVES` 常量表 7 波调度，`CandidateBank`
-  存 64 槽几何+各深度隐态（非原地 scatter 保梯度）。
-  - h1 选 top-8 父；编辑头(`edit_mlp` 302→128→6, n_branches=4 草案)+收益头(`gain_mlp` 144→32→4)
-    预筛提交 8 条 C1；h2 同层父子验收 → 8 条 C2；池 48+8+8=64。
-  - 隐态继承（`_child_h0`：子代 h0+=0.1×父隐态）+ FiLM 区间条件（抗共享块塌缩）。
-- **④ 终排**：`final_scorer_official=true` → 用官方 `scorer_attention`（4 独立块含候选 self-attn）
-  打进化池。**共享块做终排会掉点（LoopDrive），故终排必须独立满容量块。**
-- 编辑几何：`trajectory_edit.py`（控制反推 a/κ、限幅、重积分、信任域/去重）。
-- 损失：`layers/losses/loop_evolution_loss.py`（h3 BCE + h1/h2 + rank + GT编辑监督 + 双草案收益监督）。
-- agent：`loop_evolution_agent.py`（warm-start 迁移 `loop_warmstart.py`、冻结生成器、逐 epoch checkpoint）。
+1. **成功标准**：**从零训练**的 DrivoR+Loop 必须在 navtest 上**总分高于从零 DrivoR**，
+   且**困难场景大幅涨点 + 简单场景不掉点**。只比 warm-start 弱基线涨点不算数。
+2. **冻结模型前部**：Loop / 数据修改 / 进化**只操作打分器与轨迹**，**不能改生成器/感知前部**。
+3. **方法参考**：充分参考 LoopDrive、DriveSTA、Universal Transformer/LoopFormer 等 Loop 做法，
+   **让轨迹多过几次并进化**（权重共享递归，不堆参数）。
+4. **门控进化**：既然 hard 已证明能涨、平均下降是因为 easy 掉点且 **easy 数量远多于 hard**，
+   就要**加一层 Loop 或一个 Router**，让**简单场景不进化（保 baseline）、困难场景进化（拿涨点）**。
+5. **无标签、按场景判断、零样本**：NAVSIM 没有 easy/hard 标签，**不能只凭结果倒推难度**；
+   Router/门控必须**根据具体场景的内在运行状态判断**，迁移到别的数据集也成立（零样本）。
+6. **不要乱加 BCE/distill/anti-override 等辅助损失**去拼凑；要靠**架构机制**（Loop/Router/额外层）
+   本身实现 hard↑ + easy 不掉。充分发挥 **Loop + RSI（递归自改进）** 优势。
+7. **scaling 验证**：小样本→大样本（768→6144→全量）证明 loop 增益随数据增大而非被拉平。
 
-最终开关：scorer_mode=shared, final_scorer_official=true, n_branches=4, scorer_ffn_mult=1,
-film_conditioning=true, hidden_carryover=0.1, freeze_generator=true, self_imitation_weight=0,
-strategy=ddp_find_unused_parameters_true, lr=1e-4。
+---
 
-## 2. 最终结果（公平同数据对照，navtest 未见场景）
+## 1. 真基线与「虚高」纠正（重要）
 
-基线=官方 DrivoR 同数据/同 warm-start/同冻结过拟合，打静态 64；loop 打进化 64。
-| 数据规模 | navtest1024 | 涨 | navtest512 | 涨 |
+- **官方 clean 全量预训练** navtest1024 = **0.7483**。
+- **从零 DrivoR**（768/25ep/lr2e-4/无 warm-start/无 freeze）navtest1024 = **0.7694**。
+- 早期「+2.26」是对 **warm-start 的 overfit256 弱基线（0.7291，比官方还低 1.92）**，
+  且混了数据量（loop 768 vs 基线 256）→ **虚高，不能证明 loop 有效**。
+- 对官方强基线，warm-start loop 净涨仅 +0.34~0.77。**公平对比必须从零同数据同轮数。**
+
+## 2. 两条本质不同的 Loop 红利（32 组实验结论）
+
+| 机制 | hard(183) | easy(721) | 净 | 本质 |
 |---|---|---|---|---|
-| 768 | 0.7339 | +0.48 | 0.7759 | +1.92 |
-| 3072 | 0.7402 | +1.11 | 0.7884 | +3.17 |
-| 4096 | 0.7430 | +1.39 | — | — |
-基线 1024=0.7291 / 512=0.7567。**增益随数据增大（scaling 有效，未被拉平）**。
-训练集可过拟合（regret→0.0013）。FLOPs 1.00×、参数+2%。
+| **进化驱动**（LCB+冻结锚 fso=true） | +2~3.56 | **−0.27** | **+0.49** | Loop 生成改进子代，冻结 teacher 验证采纳；保 easy 最佳，hard 温和 |
+| **Loop 块打分器**（从零 fso=false） | **+24** | −8.6 | −3.3 | 权重共享块对 hard root 重排泛化红利巨大，但替换 4 独立块致 easy 校准崩 |
 
-## 3. 核心结论（给下一个 agent）
+**核心障碍（诚实）**：
+- **零样本门控无法干净分离 easy/hard**：margin / S_safe / teacher 置信度 / 组件蒸馏全都因
+  **teacher 边界校准不足**而此消彼长（hard↑ 必 easy↓）。
+- **放大全饱和**：n_branches 4→8、编辑幅度、3 轮递归 → hard 不增反降（小数据 + 冻结生成器 + 保守验证限制）。
+- Loop 块 hard +24 红利被 easy 崩塌抵消；LCB 验证进化保守只拿 +3.56。
+- **正路 = scaling**：全量训练让进化头泛化更好、teacher 校准更准，hard 红利有望释放且 easy 保住。
 
-- Loop 价值=**数据进化**（共享块递推精化候选，产出 oracle 1.0 > 人类 GT 的更优 target），
-  非 scorer 权重共享。终排需独立满容量块。
-- **飞轮保泛化版**：生成器冻结（泛化锚），进化优质候选作 scorer 更优训练分布（DriveSTA S2）。
-  解冻生成器做 self-imitation 会过拟合伤泛化（已验证掉点），不要做。
-- 涨点杠杆：数据规模（主）+ n_branches（~4 饱和）。不堆参数。
+## 3. 已实现机制（代码入口，供下一个 agent 复用）
 
-## 4. 工程优化待办（延迟，下一个 agent 构建/修改入口）
+- **冻结锚逐位保 baseline**：`drivor_model.py` `official_pdm()` 逐位复刻官方 PDM 公式
+  （sigmoid().log()+log(sum)，非 logsigmoid/logsumexp）→ root 选择与 baseline 逐场景一致。
+  冻结前部须含 **pos_embed**（否则嵌入漂移翻 argmax）。
+- **LCB 仲裁**（`drivor_model.py` arbiter="lcb"）：`Score_LCB = teacher_pdm − λ1·relu(d_ood−1) − λ2·u_epi`，
+  `d_ood`=场景内 root 离散度归一化隐空间距离（零样本尺度不变），`u_epi`=teacher-student 分歧，
+  +`S_safe(child)≥S_safe(root)` 安全门。**保 easy 最佳零样本机制**。
+  joint roots+children 非对称 attn_mask（roots 只看 roots）修复子代单独 self_attn 的 OOD 虚高。
+- **fusion 仲裁**（fso=false 路径，`fusion_safe_thr`）：safe→teacher root，risky→Loop 块。
+  （S_safe 门控仍权衡，待 Router 学习版替代。）
+- **N 轮权重共享递归**：`build_waves(n_roots,parent_slots,width,n_rounds)` 通用波表
+  （depth=n_rounds+1），forward/loss 已泛化 N 轮；`repair_rounds` 控制。25 测试含 N=3。
+- **zero-collapse 修复**（`loop_evolution_loss.py`）：未中标分支**不再回归零**（AWR/top-1 masked
+  +beneficial 分支监督）——这是 n_branches 放大失效的根因之一。
+- **oracle 门控 easy 蒸馏**（`distill_easy_thr`）：只在 oracle>thr 的 easy root 拉 student 向 teacher。
+  （组件 MSE 保不住 argmax 排序，效果有限。）
+- **Router 门控进化**（`router_enabled`，`router_head` 读 pooled h1 roots+ego→route{0,1,2}）：
+  easy→route0 只 roots 保 baseline，hard→route2 进化。oracle-gain 监督，推理按场景内在判断。
+- **fso=false teacher 支持**：`loop_evolution_agent.py` 为 fso=false 构建独立 official 架构 teacher
+  并从 warm-start 加载 scorer_attention。
 
-现状：FLOPs 与 DrivoR 持平（1855G，图像骨干主导），但**全模型推理延迟 1.32×（132→174ms）**，
-scorer+进化部分 15.67×（2.5→39.6ms）。延迟差距纯由**调度开销**（batch1 小矩阵 kernel 启动 +
-Python 波/编辑调度），非算力。优化目标≤基线：
+## 4. 当前实验与下一步
 
-1. **CUDA Graphs**（最高优先）：`loop_evolution.py` 的 7 波循环 + `_edit_round` 是固定形状
-   （width=32, P=8, n_branches=4），适合 graph 捕获消除 kernel 启动开销。入口
-   `LoopEvolution.forward` 的 `for wave, jobs in enumerate(WAVES)` 循环；用
-   `torch.cuda.CUDAGraph` 捕获静态形状前向（需固定 batch/形状，推理 batch1 满足）。
-   注意 `bank.pack/write_live` 的 gather/scatter 索引已预生成（`_wave_tables`），形状静态。
-2. **编辑轮融合**：`_edit_round` 已向量化（去 per-parent 循环），但 n_branches 个草案仍串行
-   `for br in range(n_branches)` 生成；可把 edit_mlp 对 n 分支批量化（一次前向 [B,P,n,302]）。
-3. **dedup_mask** 全池距离 [B,P*n,64,8,3] 可降精度/分块；推理期可跳过 intra-round dedup。
-4. **大 batch 摊薄**：推理 batch>1 时调度开销占比下降。
-5. 计时基准脚本：`local_repro/bench_loop_vs_baseline.py`（FLOPs 用 torch.utils.flop_counter，
-   延迟用 CUDA events P50/P95）。修改后用它回归算力/延迟。
+- **正在跑**：从零 fso=true（保留 DrivoR 4 独立块打分器保 easy）+ **Router 门控进化**
+  （`drivor_loop_scratch_router`，768/25ep，recon_tol0.5，distill=0/anti_override=0）。
+  目标：总分 > 从零 DrivoR 0.7694 且 hard↑ easy≈0。
+- **下一步**：① 若 Router 版达标 → 全量 16 卡 DLC 从零对比验证 scaling；
+  ② 若 easy 仍掉 → Router 改为纯内在胜任度门控（不依赖 oracle 难度标签），强化零样本；
+  ③ 释放 Loop 块 hard +24 红利需解决 easy 校准（排序级锚定，非组件蒸馏）。
 
-## 5. 运行入口
+## 5. 工程优化待办（延迟）
 
-- 训练（过拟合验证）：`local_repro/run_loop_single_gpu_smoke.sh`（参数见脚本）。
-- 全量 16 卡：`local_repro/run_loop_16gpu_dlc.sh`（global64=16×4，freeze_generator=false 全量训练）。
-- 公平基线：`local_repro/run_baseline_overfit.sh` / `run_baseline_16gpu_dlc.sh`。
+FLOPs 与 DrivoR 持平（1855G，图像骨干主导），全模型推理延迟 1.32×（调度开销，非算力）。
+1. **CUDA Graphs**（最高优先）：`LoopEvolution.forward` 波循环固定形状，适合 graph 捕获。
+2. **编辑轮融合**：`_edit_round` n_branches 草案批量化（一次前向 [B,P,n,302]）。
+3. **dedup_mask** 降精度/分块；推理跳过 intra-round dedup。
+4. 计时基准：`local_repro/bench_loop_vs_baseline.py`（FLOPs+P50/P95 延迟）。
+
+## 6. 运行入口
+
+- 从零公平对比：`local_repro/run_scratch.sh <drivoR|drivoR_loop_evolution>`（无 warm-start/无 freeze，
+  SCENES/EPOCHS/LR 环境变量）；全量 16 卡 `run_scratch_16gpu_dlc.sh`。
+- warm-start 训练：`local_repro/run_loop_single_gpu_smoke.sh`；全量 `run_loop_16gpu_dlc.sh`。
 - 评测：`local_repro/run_navtest_eval.sh <agent> <ckpt>`（FP32 seed2 逐场景，official navtest 缓存）。
-- 回归测试：`tests/test_loop_evolution.py`（19 项：波表 vs 顺序参考逐位一致、padding 不变、
-  三出口梯度、迁移、边界、n_branches 泛化）。`python -m pytest tests/test_loop_evolution.py`。
-- 数据/权重/缓存软链与复现细节：`local_repro/README.md`。
+- 难度分桶分析：`local_repro/analyze_difficulty.py <baseline.csv> <cand.csv>`（hard<0.5/medium/easy>0.8）。
+- 从零对比评测：`local_repro/eval_scratch_compare.sh`。
+- 回归测试：`tests/test_loop_evolution.py`（25 项：波表 vs 顺序参考、padding 不变、三出口梯度、
+  迁移、N=3 多轮、Router、LCB）。`python -m pytest tests/test_loop_evolution.py`。
+- 数据/权重/缓存软链：`local_repro/README.md`。

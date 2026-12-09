@@ -9,12 +9,25 @@ _target_: navsim.agents.drivoR.loop_evolution_agent.DrivoRLoopEvolutionAgent
 warmstart_path: ""
 
 config:
-  proposal_num: 48
+  proposal_num: 64
   loop_evolution:
     enabled: true
     depth: 3
     query_cap: 32
     parent_slots: 8
+    n_roots: 64
+    evolve_score_threshold: 0.0
+    distill_anchor_weight: 1.0
+    preserve_score_threshold: 0.0
+    # v38 generalization anchor: freeze the whole pretrained path (incl. pos_embed)
+    # and let the FROZEN pretrained scorer (teacher) arbitrate the additive evolved
+    # pool. Roots == official proposals + official pos_embed + official scorer =>
+    # easy scenes select exactly the baseline (zero drift, transfers with baseline).
+    # Evolution gains come only from gain-gated children on hard scenes. No learned
+    # difficulty classifier. Inference recalibrates prefilter_min_gain/*_tol/*_floor
+    # on a held-out calibration split (never navtest).
+    final_arbiter: teacher
+    router_enabled: false
     repair_rounds: 2
     accept_margin: 0.005
     warmstart_path: ""
@@ -66,3 +79,8 @@ loss:
   edit_min_gain: 0.001
   gain_weight: 0.1
   self_imitation_weight: 0.0
+  distill_anchor_weight: 1.0
+  router_weight: 0.0
+  router_margin: 0.01
+  anti_override_weight: 3.0
+  distill_easy_thr: 0.0

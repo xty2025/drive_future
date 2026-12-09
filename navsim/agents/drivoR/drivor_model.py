@@ -203,29 +203,199 @@ class DrivoRModel(nn.Module):
             output["trajectory"] = loop_out["trajectory"]
             for key in ("selected", "generation", "parent_id", "geometry_valid",
                         "no_op", "branch", "p1", "p2", "accept",
-                        "fallback_scene", "emergency", "edit1", "edit2", "readouts"):
+                        "fallback_scene", "emergency", "edit1", "edit2", "readouts",
+                        "route_logits", "route", "parents", "edits"):
                 output[key] = loop_out[key]
+            if hasattr(self, "teacher_scorer_attention") and not self.final_scorer_official:
+                Bb0 = output["proposals"].shape[0]
+                nr0 = self.loop_cfg.n_roots
+                with torch.no_grad():
+                    emb_r0 = self.pos_embed(output["proposals"][:, :nr0].reshape(Bb0, nr0, -1).detach())
+                    t_out0 = self.teacher_scorer_attention(emb_r0, scene_features) + ego_token
+                    output["root_teacher_logit"] = self.teacher_scorer.score_components(t_out0)
+                # Safety-gated fusion: easy/safe scenes (teacher best root has no safety
+                # risk) keep the EXACT teacher root (= baseline, zero drift); hard/risky
+                # scenes keep the loop block's choice (weight-shared hard generalization).
+                # Zero-shot: the gate is the pretrained model's own safety survival, no
+                # difficulty labels / no per-dataset calibration.
+                fusion_thr = float(self._config.get("loop_evolution", {}).get("fusion_safe_thr", 0.0))
+                if fusion_thr > 0:
+                    from .loop_evolution import official_pdm
+                    w0 = {"noc": float(self._config.noc), "dac": float(self._config.dac),
+                          "ddc": float(self._config.ddc), "ttc": float(self._config.ttc),
+                          "ep": float(self._config.ep), "comfort": float(self._config.comfort)}
+                    rt = output["root_teacher_logit"]
+                    t_pdm0 = official_pdm(rt, w0)
+                    t_valid0 = output["geometry_valid"][:, :nr0] & torch.isfinite(t_pdm0)
+                    t_masked0 = t_pdm0.masked_fill(~t_valid0, -float("inf"))
+                    best_root_t = t_masked0.argmax(dim=1)
+                    safe_keys = ("no_at_fault_collisions", "drivable_area_compliance",
+                                 "time_to_collision_within_bound")
+                    s_safe0 = torch.stack([rt[k].sigmoid() for k in safe_keys], dim=-1).min(dim=-1).values
+                    s_best0 = s_safe0.gather(1, best_root_t[:, None]).squeeze(1)
+                    easy0 = (s_best0 > fusion_thr) & t_valid0.any(dim=1)
+                    bank0 = output["proposals"]
+                    traj_t = bank0.gather(1, best_root_t[:, None, None, None].expand(Bb0, 1, 8, 3)).squeeze(1)
+                    output["selected"] = torch.where(easy0, best_root_t, output["selected"])
+                    output["trajectory"] = torch.where(easy0[:, None, None], traj_t, output["trajectory"])
             if self.final_scorer_official:
-                from .loop_evolution import score_readout
+                from .loop_evolution import score_readout, official_pdm
                 Bb = output["proposals"].shape[0]
                 bank_geom = output["proposals"]
-                emb = self.pos_embed(bank_geom.reshape(Bb, 64, -1).detach())
-                tr_out = self.scorer_attention(emb, scene_features) + ego_token
-                comp = self.scorer.score_components(tr_out)
+                pool_n = bank_geom.shape[1]
+                nr = self.loop_cfg.n_roots
                 weights = {"noc": float(self._config.noc), "dac": float(self._config.dac),
                            "ddc": float(self._config.ddc), "ttc": float(self._config.ttc),
                            "ep": float(self._config.ep), "comfort": float(self._config.comfort)}
+                # Student readout over the pool: always produced for the training loss.
+                emb = self.pos_embed(bank_geom.reshape(Bb, pool_n, -1).detach())
+                tr_out = self.scorer_attention(emb, scene_features) + ego_token
+                comp = self.scorer.score_components(tr_out)
                 pdm, pred_pdms, _ = score_readout(comp, weights)
-                valid = output["geometry_valid"] & torch.isfinite(pdm)
-                masked = pdm.masked_fill(~valid, -float("inf"))
-                emergency = ~valid.any(dim=1)
-                selected = masked.argmax(dim=1)
-                selected = torch.where(emergency, torch.zeros_like(selected), selected)
-                traj = bank_geom.gather(1, selected[:, None, None, None].expand(Bb, 1, 8, 3)).squeeze(1)
-                traj = torch.where(emergency[:, None, None], torch.zeros_like(traj), traj)
                 output["pred_logit"] = comp
                 output["pdm_score"] = pdm
                 output["pred_pdms"] = pred_pdms
+                valid = output["geometry_valid"] & torch.isfinite(pdm)
+                masked = pdm.masked_fill(~valid, -float("inf"))
+                emergency = ~valid.any(dim=1)
+                arbiter = str(self._config.get("loop_evolution", {}).get("final_arbiter", "student"))
+                preserve_thr = float(self._config.get("loop_evolution", {}).get("preserve_score_threshold", 0.0))
+                # Frozen pretrained scorer = generalization anchor (identical to baseline).
+                # Roots are scored in the EXACT official shape (batch nr) so the baseline
+                # selection is bit-identical (no fp drift from batching the larger pool).
+                t_comp_r = t_comp_c = None
+                t_out_r = t_out_c = None
+                if hasattr(self, "teacher_scorer_attention"):
+                    with torch.no_grad():
+                        emb_r = self.pos_embed(bank_geom[:, :nr].reshape(Bb, nr, -1).detach())
+                        if arbiter == "lcb" and pool_n > nr:
+                            # Joint scoring with asymmetric mask: roots attend only roots
+                            # (baseline context preserved), children attend roots + selves
+                            # (fixes the OOD inflation from scoring children in isolation).
+                            emb_c = self.pos_embed(bank_geom[:, nr:].reshape(Bb, pool_n - nr, -1).detach())
+                            emb_joint = torch.cat([emb_r, emb_c], dim=1)
+                            amask = torch.zeros(pool_n, pool_n, dtype=torch.bool, device=emb_joint.device)
+                            amask[:nr, nr:] = True
+                            t_out_joint = self.teacher_scorer_attention(emb_joint, scene_features, attn_mask=amask) + ego_token
+                            t_out_r = t_out_joint[:, :nr]
+                            t_out_c = t_out_joint[:, nr:]
+                            t_comp_r = self.teacher_scorer.score_components(t_out_r)
+                            t_comp_c = self.teacher_scorer.score_components(t_out_c)
+                        else:
+                            t_out_r = self.teacher_scorer_attention(emb_r, scene_features) + ego_token
+                            t_comp_r = self.teacher_scorer.score_components(t_out_r)
+                            if arbiter == "teacher" and pool_n > nr:
+                                emb_c = self.pos_embed(bank_geom[:, nr:].reshape(Bb, pool_n - nr, -1).detach())
+                                t_out_c = self.teacher_scorer_attention(emb_c, scene_features) + ego_token
+                                t_comp_c = self.teacher_scorer.score_components(t_out_c)
+                    output["root_teacher_logit"] = t_comp_r
+                    _tp, _tpr, _ = score_readout(t_comp_r, weights)
+                    _tv = output["geometry_valid"][:, :nr] & torch.isfinite(_tp)
+                    output["teacher_root_pred"] = _tpr.masked_fill(~_tv, -float("inf")).amax(dim=1)
+                if arbiter == "teacher" and t_comp_r is not None:
+                    # Zero-shot verify-before-replace: default to the EXACT baseline root
+                    # choice (frozen scorer, official-shaped => bit-identical). A refined
+                    # child overrides only when the frozen pretrained scorer judges it
+                    # better than the best root by a universal margin (accept_margin) —
+                    # decided by the running intermediate readout, no learned difficulty
+                    # classifier, no per-dataset calibration. Easy scenes keep baseline
+                    # exactly; hard scenes gain from verified refinements.
+                    r_pdm = official_pdm(t_comp_r, weights)
+                    r_valid = output["geometry_valid"][:, :nr] & torch.isfinite(r_pdm)
+                    r_masked = r_pdm.masked_fill(~r_valid, -float("inf"))
+                    best_root_idx = r_masked.argmax(dim=1)
+                    best_root_pdm = r_masked.gather(1, best_root_idx[:, None]).squeeze(1)
+                    selected = best_root_idx
+                    emergency = ~r_valid.any(dim=1)
+                    if t_comp_c is not None:
+                        c_pdm = official_pdm(t_comp_c, weights)
+                        c_valid = output["geometry_valid"][:, nr:] & torch.isfinite(c_pdm)
+                        c_masked = c_pdm.masked_fill(~c_valid, -float("inf"))
+                        best_child_local = c_masked.argmax(dim=1)
+                        best_child_pdm = c_masked.gather(1, best_child_local[:, None]).squeeze(1)
+                        margin = float(self.loop_cfg.accept_margin)
+                        override = best_child_pdm > best_root_pdm + margin
+                        selected = torch.where(override, best_child_local + nr, best_root_idx)
+                        emergency = emergency & ~c_valid.any(dim=1)
+                    output["teacher_pdm_score"] = r_pdm
+                    output["teacher_pred_pdms"] = r_pdm.exp()
+                elif arbiter == "lcb" and t_comp_r is not None:
+                    # LCB arbitration (decouples OOD-inflation detection from real
+                    # improvement). All quantities are dimensionless / normalized within
+                    # the scene => zero-shot, no per-dataset threshold. A child overrides
+                    # the baseline root only if its pessimistic score beats the best root
+                    # AND its safety survival is no worse. Easy: OOD-inflated children have
+                    # high manifold distance / teacher-student disagreement => penalized.
+                    # Hard: genuine near-manifold fixes both scorers agree => admitted.
+                    r_pdm = official_pdm(t_comp_r, weights)
+                    r_valid = output["geometry_valid"][:, :nr] & torch.isfinite(r_pdm)
+                    r_masked = r_pdm.masked_fill(~r_valid, -float("inf"))
+                    best_root_idx = r_masked.argmax(dim=1)
+                    best_root_pdm = r_masked.gather(1, best_root_idx[:, None]).squeeze(1)
+                    selected = best_root_idx
+                    emergency = ~r_valid.any(dim=1)
+                    if t_comp_c is not None:
+                        c_pdm = official_pdm(t_comp_c, weights)
+                        c_valid = output["geometry_valid"][:, nr:] & torch.isfinite(c_pdm)
+                        z_mean = t_out_r.mean(dim=1, keepdim=True)
+                        disp = (t_out_r - z_mean).pow(2).sum(-1).mean(dim=1).sqrt().clamp(min=1e-6)
+                        d2 = (t_out_c[:, :, None, :] - t_out_r[:, None, :, :]).pow(2).sum(-1)
+                        d_ood = d2.min(dim=2).values.sqrt() / disp[:, None]
+                        s_comp_c = {k: comp[k][:, nr:] for k in comp}
+                        s_pdm_c = official_pdm(s_comp_c, weights)
+                        u_epi = (c_pdm - s_pdm_c).abs()
+                        safe_keys = ("no_at_fault_collisions", "drivable_area_compliance",
+                                     "time_to_collision_within_bound")
+                        for k in safe_keys:
+                            u_epi = u_epi + (t_comp_c[k].sigmoid() - s_comp_c[k].sigmoid()).abs()
+                        lam1 = float(self._config.get("loop_evolution", {}).get("lcb_lambda_ood", 1.0))
+                        lam2 = float(self._config.get("loop_evolution", {}).get("lcb_lambda_epi", 1.0))
+                        score_lcb = c_pdm - lam1 * torch.relu(d_ood - 1.0) - lam2 * u_epi
+                        score_lcb = score_lcb.masked_fill(~c_valid, -float("inf"))
+                        best_child_local = score_lcb.argmax(dim=1)
+                        best_child_lcb = score_lcb.gather(1, best_child_local[:, None]).squeeze(1)
+
+                        def _s_safe(cmp):
+                            return torch.stack([cmp[k].sigmoid() for k in safe_keys], dim=-1).min(dim=-1).values
+                        s_root = _s_safe(t_comp_r).gather(1, best_root_idx[:, None]).squeeze(1)
+                        s_child = _s_safe(t_comp_c).gather(1, best_child_local[:, None]).squeeze(1)
+                        delta_tiny = float(self.loop_cfg.accept_margin)
+                        override = ((best_child_lcb > best_root_pdm + delta_tiny)
+                                    & (s_child >= s_root)
+                                    & c_valid.gather(1, best_child_local[:, None]).squeeze(1))
+                        selected = torch.where(override, best_child_local + nr, best_root_idx)
+                        emergency = emergency & ~c_valid.any(dim=1)
+                    output["teacher_pdm_score"] = r_pdm
+                    output["teacher_pred_pdms"] = r_pdm.exp()
+                else:
+                    gen = output["generation"]  # [B,pool] in {0,1,2}
+                    route = output.get("route")
+                    if route is not None:
+                        gmax = route
+                    else:
+                        gmax = torch.full((Bb,), 2, device=pdm.device, dtype=torch.long)
+                    best_root_idx = masked[:, :nr].argmax(dim=1)
+                    if "root_teacher_logit" in output:
+                        t_pdm, t_pred, _ = score_readout(output["root_teacher_logit"], weights)
+                        t_valid = output["geometry_valid"][:, :nr] & torch.isfinite(t_pdm)
+                        t_masked = t_pdm.masked_fill(~t_valid, -float("inf"))
+                        best_root_idx = t_masked.argmax(dim=1)
+                        if preserve_thr > 0:
+                            root_pred = t_pred.gather(1, best_root_idx[:, None]).squeeze(1)
+                            preserve = (root_pred > preserve_thr) & t_valid.any(dim=1)
+                            gmax = torch.where(preserve, torch.zeros_like(gmax), gmax)
+                    elif preserve_thr > 0:
+                        root_pred = pred_pdms.gather(1, best_root_idx[:, None]).squeeze(1)
+                        preserve = (root_pred > preserve_thr) & valid[:, :nr].any(dim=1)
+                        gmax = torch.where(preserve, torch.zeros_like(gmax), gmax)
+                    eligible = gen <= gmax[:, None]
+                    stud_masked = pdm.masked_fill(~(valid & eligible), -float("inf"))
+                    pool_idx = stud_masked.argmax(dim=1)
+                    selected = torch.where(gmax == 0, best_root_idx, pool_idx)
+                    output["gmax"] = gmax
+                selected = torch.where(emergency, torch.zeros_like(selected), selected)
+                traj = bank_geom.gather(1, selected[:, None, None, None].expand(Bb, 1, 8, 3)).squeeze(1)
+                traj = torch.where(emergency[:, None, None], torch.zeros_like(traj), traj)
                 output["selected"] = selected
                 output["trajectory"] = traj
             output["pred_logit2"] = None

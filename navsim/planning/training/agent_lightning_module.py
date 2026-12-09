@@ -1,6 +1,7 @@
 from time import sleep
 
 import math
+import os
 import numpy as np
 import pytorch_lightning as pl
 import torch
@@ -168,4 +169,10 @@ class AgentLightningModule(pl.LightningModule):
                         result[token][key] = value[index].cpu().numpy() if torch.is_tensor(value) else value
             else:
                 result[token] = {'trajectory': proposal}
+                if os.environ.get("DRIVOR_DUMP_DIAG"):
+                    for key in ('selected', 'generation', 'pred_pdms', 'pdm_score',
+                                'gmax', 'teacher_root_pred', 'teacher_pred_pdms'):
+                        if key in predictions:
+                            value = predictions[key]
+                            result[token][key] = value[index].cpu().numpy() if torch.is_tensor(value) else value
         return result

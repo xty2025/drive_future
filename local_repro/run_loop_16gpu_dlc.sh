@@ -36,5 +36,5 @@ exec "$PY" navsim/planning/script/run_training.py \
     "dataloader.params.num_workers=${DRIVOR_NUM_WORKERS:-4}" \
     "agent.num_gpus=${GPUS}" \
     "trainer.params.accumulate_grad_batches=${ACCUM}" \
-    agent.config.loop_evolution.freeze_generator=false \
+    agent.config.loop_evolution.freeze_generator=true \
     "$@"
