@@ -68,12 +68,20 @@
 
 ## 4. 当前实验与下一步
 
-- **正在跑**：从零 fso=true（保留 DrivoR 4 独立块打分器保 easy）+ **Router 门控进化**
-  （`drivor_loop_scratch_router`，768/25ep，recon_tol0.5，distill=0/anti_override=0）。
-  目标：总分 > 从零 DrivoR 0.7694 且 hard↑ easy≈0。
-- **下一步**：① 若 Router 版达标 → 全量 16 卡 DLC 从零对比验证 scaling；
-  ② 若 easy 仍掉 → Router 改为纯内在胜任度门控（不依赖 oracle 难度标签），强化零样本；
-  ③ 释放 Loop 块 hard +24 红利需解决 easy 校准（排序级锚定，非组件蒸馏）。
+- **Fusion Router 过拟合确认（关键）**：胜任度输入版（fusion_router3）训练 fusion_acc=1.0，
+  但 navtest 零样本 easy **−19.01**（hard +21.16）→ **learned Router 过拟合 768 训练场景**，
+  记住「训练场景→选哪个打分器」，未见场景乱路由 easy→Loop → easy 崩。
+  **这正是用户警告的零样本泛化失败**。Loop 块 hard +21 红利真实，但 learned Router 无法零样本保 easy。
+- **内在门控（LCB）零样本保 easy（−0.27）但 hard 温和（+3.56）**，捕获不到 Loop 块 root 重排红利。
+- **正路 = scaling**：768 调试必然过拟合；**全量 navtrain（~85k）16 卡 DLC 从零对比**让 Router
+  见过足够多场景 → 不过拟合 → 零样本泛化。这是验证「hard 大涨 + easy 零样本不掉」的唯一正路。
+- **参数量**：生产配置 DrivoR 40.79M → Loop+FusionRouter 41.66M（**+0.871M, +2.13%**，用户认可）。
+  增量=loop_evolution 0.854M + fusion_router 0.017M；骨干/生成器/DrivoR 打分器不变。
+- **DLC 提交**：`local_repro/run_scratch_16gpu_dlc.sh <agent>`（从零全量，global64=16×4）。
+  dlc CLI 需 AccessKey（凭证不可由 agent 读取），**须用户提交或授权**。命名遵循 VLA-HUST 规范。
+- **下一步**：① 用户提交全量 16 卡 DLC 从零 DrivoR vs Loop+FusionRouter；
+  ② 若全量 Router 仍过拟合 → 回退 LCB 内在门控（零样本保 easy）+ 更强进化拿 hard；
+  ③ 可选 SharedCandidateBlock 与打分器块真权重共享（增量降到 ~0.9%）。
 
 ## 5. 工程优化待办（延迟）
 
