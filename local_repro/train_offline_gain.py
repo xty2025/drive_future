@@ -86,9 +86,8 @@ def main(cfg: DictConfig):
             delta = project_edit(nodes.reshape(B * K, 6), loop.cfg.edit).reshape(B, K, 16)
             # candidate hidden via pos_embed + one shared block step (depth 0)
             h_cand = loop.pos_embed(cand.reshape(B * K, -1)).reshape(B, K, dim)
-            h0 = h_cand.reshape(B * K, dim)
-            src = torch.zeros(B * K, dtype=torch.long, device=h0.device)
-            h_ref = loop.shared.step(h0, src, kv).reshape(B, K, dim)
+            src = torch.zeros(K, dtype=torch.long, device=h_cand.device)
+            h_ref = loop.shared.step(h_cand, src, kv)  # [B,K,dim]
             gin = torch.cat([h_ref, delta], dim=-1).reshape(B * K, dim + 16)
             pred = gain_head(gin).reshape(B, K, 2)
             gain_mu, log_var = pred[..., 0], pred[..., 1].clamp(-6, 6)
