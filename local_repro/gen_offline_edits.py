@@ -48,10 +48,13 @@ def sample_perturbations(B, device, th):
     mags = torch.zeros(B, K, device=device)
     kinds = []
     for j, (kind, da, dk) in enumerate(specs):
+        # node layout [a0,a1,a2,k0,k1,k2]: accel first 3, curvature last 3
         nodes[:, j, 0] = da
-        nodes[:, j, 3] = da
-        nodes[:, j, 1] = dk
+        nodes[:, j, 1] = da
+        nodes[:, j, 2] = da
+        nodes[:, j, 3] = dk
         nodes[:, j, 4] = dk
+        nodes[:, j, 5] = dk
         mags[:, j] = abs(da) + abs(dk) * 100
         kinds.append(kind)
     return nodes, mags, kinds
