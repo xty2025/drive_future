@@ -1,0 +1,43 @@
+[2026-12-09 23:29:21,746][__main__][INFO] - loaded 768 offline scene records
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+[2026-12-09 23:29:47,777][timm.models._builder][INFO] - Loading pretrained weights from file (weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors)
+[2026-12-09 23:29:47,786][timm.models._helpers][INFO] - Loaded  from checkpoint 'weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors'
+[2026-12-09 23:29:52,906][navsim.planning.utils.multithreading.worker_ray_no_torch][INFO] - Not using GPU in ray
+[2026-12-09 23:29:52,907][navsim.planning.utils.multithreading.worker_ray_no_torch][INFO] - Starting ray local!
+2026-12-09 23:30:17,211	INFO worker.py:1917 -- Started a local Ray instance.
+[2026-12-09 23:30:29,751][nuplan.planning.utils.multithreading.worker_pool][INFO] - Worker: RayDistributedNoTorch
+[2026-12-09 23:30:29,751][nuplan.planning.utils.multithreading.worker_pool][INFO] - Number of nodes: 1
+Number of CPUs per node: 8
+Number of GPUs per node: 0
+Number of threads across all nodes: 8
+[2026-12-09 23:30:30,882][navsim.agents.drivoR.loop_evolution_agent][INFO] - [loop-agent] freeze_generator: froze 34986616 params
+[2026-12-09 23:30:30,896][navsim.agents.drivoR.loop_evolution_agent][INFO] - [loop-agent] distill anchor: frozen scorer teacher created (fso=True)
+Error executing job with overrides: ['agent=drivoR_loop_evolution', 'train_test_split.scene_filter.max_scenes=768', '++offline_cache_path=exp/offline_edits_768.pt', '++out_ckpt=exp/loop_gainhead_768.pt', '++offline_epochs=6', '++trainer.params.devices=1', 'dataloader.params.num_workers=2']
+Traceback (most recent call last):
+  File "/mnt/zhaozc_workspace/DrivoR/local_repro/train_offline_gain.py", line 118, in <module>
+    main()
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/main.py", line 94, in decorated_main
+    _run_hydra(
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 394, in _run_hydra
+    _run_app(
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 457, in _run_app
+    run_and_report(
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 223, in run_and_report
+    raise ex
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 220, in run_and_report
+    return func()
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 458, in <lambda>
+    lambda: hydra.run(
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/hydra.py", line 132, in run
+    _ = ret.return_value
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/core/utils.py", line 260, in return_value
+    raise self._return_value
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/core/utils.py", line 186, in run_job
+    ret.return_value = task_function(task_cfg)
+  File "/mnt/zhaozc_workspace/DrivoR/local_repro/train_offline_gain.py", line 52, in main
+    opt = torch.optim.AdamW(train_params, lr=lr, weight_decay=1e-4)
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/torch/optim/adamw.py", line 72, in __init__
+    super().__init__(params, defaults)
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/torch/optim/optimizer.py", line 362, in __init__
+    raise ValueError("optimizer got an empty parameter list")
+ValueError: optimizer got an empty parameter list

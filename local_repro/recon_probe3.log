@@ -1,0 +1,8 @@
+2026-12-05 03:24:23,153	INFO worker.py:1917 -- Started a local Ray instance.
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+Train without caching....
+Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]
+Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]
+editable 0.0 recon q50/q90 9.021919250488281 12.492913246154785
+attempted_valid 0.0 no_op 1.0
+delta_full absmax 0.8000000715255737

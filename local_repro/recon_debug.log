@@ -1,0 +1,9 @@
+2026-12-05 03:27:17,866	INFO worker.py:1917 -- Started a local Ray instance.
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+Train without caching....
+Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]
+Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]
+selected id 48 v0 6.037060737609863
+Traceback (most recent call last):
+  File "<stdin>", line 25, in <module>
+IndexError: index 0 is out of bounds for dimension 0 with size 0

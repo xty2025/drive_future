@@ -1,0 +1,24 @@
+[2026-12-09 22:30:25,658][__main__][INFO] - loaded 768 offline scene records
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+[2026-12-09 22:30:45,901][timm.models._builder][INFO] - Loading pretrained weights from file (weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors)
+[2026-12-09 22:30:45,917][timm.models._helpers][INFO] - Loaded  from checkpoint 'weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors'
+[2026-12-09 22:30:49,299][navsim.planning.utils.multithreading.worker_ray_no_torch][INFO] - Not using GPU in ray
+[2026-12-09 22:30:49,299][navsim.planning.utils.multithreading.worker_ray_no_torch][INFO] - Starting ray local!
+2026-12-09 22:30:59,578	INFO worker.py:1917 -- Started a local Ray instance.
+[2026-12-09 22:31:05,363][nuplan.planning.utils.multithreading.worker_pool][INFO] - Worker: RayDistributedNoTorch
+[2026-12-09 22:31:05,363][nuplan.planning.utils.multithreading.worker_pool][INFO] - Number of nodes: 1
+Number of CPUs per node: 8
+Number of GPUs per node: 0
+Number of threads across all nodes: 8
+[2026-12-09 22:31:06,371][navsim.agents.drivoR.loop_evolution_agent][INFO] - [loop-agent] freeze_generator: froze 34986616 params
+[2026-12-09 22:31:06,392][navsim.agents.drivoR.loop_evolution_agent][INFO] - [loop-agent] distill anchor: frozen scorer teacher created (fso=True)
+Train without caching....
+Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]Loading logs:   0%|          | 3/978 [00:00<00:38, 25.29it/s]Loading logs:   0%|          | 4/978 [00:01<04:14,  3.82it/s]
+Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]Loading logs:   2%|▏         | 5/214 [00:00<00:05, 40.75it/s]Loading logs:   4%|▎         | 8/214 [00:00<00:05, 38.08it/s]
+[2026-12-09 22:35:03,422][__main__][INFO] - epoch 0 loss=0.0024
+[2026-12-09 22:38:22,858][__main__][INFO] - epoch 1 loss=0.0018
+[2026-12-09 22:41:48,756][__main__][INFO] - epoch 2 loss=0.0016
+[2026-12-09 22:45:00,770][__main__][INFO] - epoch 3 loss=0.0015
+[2026-12-09 22:48:28,564][__main__][INFO] - epoch 4 loss=0.0015
+[2026-12-09 22:51:49,525][__main__][INFO] - epoch 5 loss=0.0015
+[2026-12-09 22:51:49,564][__main__][INFO] - saved offline-trained loop+gain head to exp/loop_offline_gain_768.pt

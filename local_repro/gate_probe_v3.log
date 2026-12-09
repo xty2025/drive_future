@@ -1,0 +1,11 @@
+/mnt/zhaozc_workspace/DrivoR/navsim/agents/drivoR/drivor_agent.py:144: FutureWarning: You are using `torch.load` with `weights_only=False` (the current default value), which uses the default pickle module implicitly. It is possible to construct malicious pickle data which will execute arbitrary code during unpickling (See https://github.com/pytorch/pytorch/blob/main/SECURITY.md#untrusted-models for more details). In a future release, the default value for `weights_only` will be flipped to `True`. This limits the functions that could be executed during unpickling. Arbitrary objects will no longer be allowed to be loaded via this mode unless they are explicitly allowlisted by the user via `torch.serialization.add_safe_globals`. We recommend you start setting `weights_only=True` for any use case where you don't have full control of the loaded file. Please open an issue on GitHub for any issues related to this experimental feature.
+  state_dict: Dict[str, Any] = torch.load(self._checkpoint_path)["state_dict"]
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+Train without caching....
+Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]
+Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]Loading logs:   0%|          | 1/214 [00:00<00:08, 24.13it/s]
+edit1 {'editable': 0.75, 'finite': 1.0, 'trust': 0.5, 'geom_valid': 0.75, 'dup': 0.0, 'prefilter_pass': 0.0}
+  gain dPDMS mean -0.16321931779384613 frac>−0.01 0.0
+edit2 {'editable': 0.75, 'finite': 1.0, 'trust': 0.75, 'geom_valid': 0.75, 'dup': 0.0, 'prefilter_pass': 0.0}
+  gain dPDMS mean -0.17147518694400787 frac>−0.01 0.0
+selected score 11.612059593200684

@@ -1,0 +1,2 @@
+[2026-12-09 23:04:12,282][__main__][INFO] - merged 68 offline loop tensors into base ckpt
+[2026-12-09 23:04:12,520][__main__][INFO] - saved merged ckpt to exp/loop_offline_merged.ckpt

@@ -1,0 +1,20 @@
+[2026-12-09 22:24:06,513][__main__][INFO] - loaded 8 offline scene records
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+[2026-12-09 22:24:16,795][timm.models._builder][INFO] - Loading pretrained weights from file (weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors)
+[2026-12-09 22:24:16,972][timm.models._helpers][INFO] - Loaded  from checkpoint 'weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors'
+[2026-12-09 22:24:18,624][navsim.planning.utils.multithreading.worker_ray_no_torch][INFO] - Not using GPU in ray
+[2026-12-09 22:24:18,625][navsim.planning.utils.multithreading.worker_ray_no_torch][INFO] - Starting ray local!
+2026-12-09 22:24:26,940	INFO worker.py:1917 -- Started a local Ray instance.
+[2026-12-09 22:24:32,141][nuplan.planning.utils.multithreading.worker_pool][INFO] - Worker: RayDistributedNoTorch
+[2026-12-09 22:24:32,141][nuplan.planning.utils.multithreading.worker_pool][INFO] - Number of nodes: 1
+Number of CPUs per node: 8
+Number of GPUs per node: 0
+Number of threads across all nodes: 8
+[2026-12-09 22:24:32,701][navsim.agents.drivoR.loop_evolution_agent][INFO] - [loop-agent] freeze_generator: froze 34986616 params
+[2026-12-09 22:24:32,714][navsim.agents.drivoR.loop_evolution_agent][INFO] - [loop-agent] distill anchor: frozen scorer teacher created (fso=True)
+Train without caching....
+Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]
+Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]
+[2026-12-09 22:25:16,931][__main__][INFO] - epoch 0 loss=0.0109
+[2026-12-09 22:25:21,221][__main__][INFO] - epoch 1 loss=0.0119
+[2026-12-09 22:25:21,547][__main__][INFO] - saved offline-trained loop+gain head to exp/loop_offline_gain_test.pt

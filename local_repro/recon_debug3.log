@@ -1,0 +1,19 @@
+2026-12-05 03:32:51,772	INFO worker.py:1917 -- Started a local Ray instance.
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+Train without caching....
+Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]
+Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]
+selected 48 err 2.3645102977752686 editable False
+a [-0.876 -0.821 -0.226 -0.468 -0.826 -0.682 -1.011 -1.219]
+recon
+ [[ 2.906  0.135  0.093]
+ [ 5.582  0.468  0.155]
+ [ 8.111  0.901  0.185]
+ [10.54   1.402  0.222]
+ [12.797  1.925  0.234]
+ [14.867  2.423  0.239]
+ [16.73   2.88   0.242]
+ [18.32   3.276  0.245]]
+p1 [34, 22, 2, 21, 14, 33, 1, 27]
+parent recon_err [2.365 2.275 2.183 2.103 2.034 2.081 1.814 1.928]
+parent editable [False, False, False, False, False, False, False, False]

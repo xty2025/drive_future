@@ -1,0 +1,11 @@
+2026-12-05 03:48:52,396	INFO worker.py:1917 -- Started a local Ray instance.
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+Train without caching....
+Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]
+Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]
+edit1 {'editable': 0.5, 'geom_valid': 0.0, 'dup': 0.0, 'prefilter_pass': 0.0}
+  attempted_valid 0.0 attempted_exec 0.0
+  gain dPDMS mean/std -0.13611242175102234 0.07338054478168488 frac>0 0.0
+edit2 {'editable': 0.5, 'geom_valid': 0.0, 'dup': 0.0, 'prefilter_pass': 0.0}
+  attempted_valid 0.0 attempted_exec 0.0
+  gain dPDMS mean/std -0.1228843554854393 0.07052353024482727 frac>0 0.0

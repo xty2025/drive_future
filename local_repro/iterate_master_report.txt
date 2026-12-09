@@ -1,0 +1,8 @@
+=== TRAIN drivor_fusion_s768 (scenes=768 ep=12) 19:01 ===
+  ckpt=exp/ke/drivor_fusion_s768/12.09_18.19/lightning_logs/version_0/checkpoints/last.ckpt
+  navtest1024 score=0.5615118073586393.
+    overall: base 0.7694 -> cand 0.5615 | gain -20.79 pts | worse 76.9%
+      hard   n= 131 base 0.1554 cand 0.3511 gain +19.57 pts worse  29.8% better  45.0%
+      easy   n= 632 base 0.9117 cand 0.6225 gain -28.92 pts worse  79.6% better   2.4%
+  navtest2048 score=0.5382270198676963.
+=== TRAIN drivor_fusion_s3072 (scenes=3072 ep=12) 21:02 ===

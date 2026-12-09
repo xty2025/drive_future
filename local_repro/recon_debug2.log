@@ -1,0 +1,20 @@
+2026-12-05 03:30:02,497	INFO worker.py:1917 -- Started a local Ray instance.
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+Train without caching....
+Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]Loading logs:   0%|          | 0/978 [00:00<?, ?it/s]
+Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]Loading logs:   0%|          | 0/214 [00:00<?, ?it/s]
+selected 48 v0 6.037060737609863
+geom
+ [[ 2.906  0.129  0.093]
+ [ 5.692  0.465  0.158]
+ [ 8.428  0.949  0.19 ]
+ [11.095  1.482  0.23 ]
+ [13.654  2.029  0.244]
+ [16.122  2.59   0.25 ]
+ [18.46   3.154  0.254]
+ [20.649  3.683  0.258]]
+Traceback (most recent call last):
+  File "<stdin>", line 25, in <module>
+  File "/mnt/zhaozc_workspace/DrivoR/navsim/agents/drivoR/trajectory_edit.py", line 54, in extract_controls
+    pts = torch.cat([origin, geometry], dim=2)  # [B,K,9,3]
+RuntimeError: Tensors must have same number of dimensions: got 4 and 3

@@ -1,0 +1,37 @@
+Subscore/Trajectories saved to /mnt/zhaozc_workspace/DrivoR/exp/navsim1_pdm_scores/navtest1024_v30_ep1/2026.12.07.21.22.32.pkl
+loading  timm/vit_small_patch14_reg4_dinov2.lvd142m
+2026-12-07 21:22:39,977 INFO {/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/timm/models/_builder.py:168}  Loading pretrained weights from file (weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors)
+2026-12-07 21:22:40,177 INFO {/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/timm/models/_helpers.py:70}  Loaded  from checkpoint 'weights/vit_small_patch14_reg4_dinov2.lvd142m/model.safetensors'
+2026-12-07 21:22:40,336 INFO {/mnt/zhaozc_workspace/DrivoR/navsim/agents/drivoR/loop_evolution_agent.py:43}  [loop-agent] freeze_generator: froze 34698616 params
+/mnt/zhaozc_workspace/DrivoR/navsim/agents/drivoR/drivor_agent.py:165: FutureWarning: You are using `torch.load` with `weights_only=False` (the current default value), which uses the default pickle module implicitly. It is possible to construct malicious pickle data which will execute arbitrary code during unpickling (See https://github.com/pytorch/pytorch/blob/main/SECURITY.md#untrusted-models for more details). In a future release, the default value for `weights_only` will be flipped to `True`. This limits the functions that could be executed during unpickling. Arbitrary objects will no longer be allowed to be loaded via this mode unless they are explicitly allowlisted by the user via `torch.serialization.add_safe_globals`. We recommend you start setting `weights_only=True` for any use case where you don't have full control of the loaded file. Please open an issue on GitHub for any issues related to this experimental feature.
+  state_dict: Dict[str, Any] = torch.load(self._checkpoint_path)["state_dict"]
+Error executing job with overrides: ['agent=drivoR_loop_evolution', 'train_test_split=navtest', "agent.checkpoint_path='/mnt/zhaozc_workspace/DrivoR/exp/ke/drivor_loop_nb4_8192_v30/12.07_17.15/lightning_logs/version_0/checkpoints/epoch=epoch=1-step=step=1024.ckpt'", 'experiment_name=drivor_drivoR_loop_evolution_navtest', 'metric_cache_path=/mnt/zhaozc_workspace/DrivoR/exp/metric_cache', '++seed=2', 'dataloader.params.batch_size=1', 'dataloader.params.num_workers=2', '++trainer.params.devices=1', 'trainer.params.num_nodes=1', 'trainer.params.precision=32-true', 'train_test_split.scene_filter.max_scenes=1024', 'experiment_name=navtest1024_v30_ep1']
+Traceback (most recent call last):
+  File "/mnt/zhaozc_workspace/DrivoR/navsim/planning/script/run_pdm_score_multi_gpu.py", line 216, in <module>
+    main()
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/main.py", line 94, in decorated_main
+    _run_hydra(
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 394, in _run_hydra
+    _run_app(
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 457, in _run_app
+    run_and_report(
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 223, in run_and_report
+    raise ex
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 220, in run_and_report
+    return func()
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/utils.py", line 458, in <lambda>
+    lambda: hydra.run(
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/_internal/hydra.py", line 132, in run
+    _ = ret.return_value
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/core/utils.py", line 260, in return_value
+    raise self._return_value
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/hydra/core/utils.py", line 186, in run_job
+    ret.return_value = task_function(task_cfg)
+  File "/mnt/zhaozc_workspace/DrivoR/navsim/planning/script/run_pdm_score_multi_gpu.py", line 127, in main
+    agent.initialize()
+  File "/mnt/zhaozc_workspace/DrivoR/navsim/agents/drivoR/drivor_agent.py", line 169, in initialize
+    self.load_state_dict({k.replace("agent._drivor_model", "_drivor_model"): v for k, v in state_dict.items()})
+  File "/mnt/zhaozc_workspace/envs/drivor/lib/python3.10/site-packages/torch/nn/modules/module.py", line 2215, in load_state_dict
+    raise RuntimeError('Error(s) in loading state_dict for {}:\n\t{}'.format(
+RuntimeError: Error(s) in loading state_dict for DrivoRLoopEvolutionAgent:
+	size mismatch for _drivor_model.init_feature.weight: copying a param with shape torch.Size([48, 256]) from checkpoint, the shape in current model is torch.Size([64, 256]).
