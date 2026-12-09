@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 @hydra.main(config_path="../navsim/planning/script/config/training", config_name="loop_evolution_training", version_base=None)
 def main(cfg: DictConfig):
     torch.manual_seed(cfg.seed)
-    cache_path = cfg.get("cache_path", "exp/offline_edits_768.pt")
+    cache_path = cfg.get("offline_cache_path", "exp/offline_edits_768.pt")
     out_ckpt = cfg.get("out_ckpt", "exp/loop_offline_gain.pt")
     delta_pos = float(cfg.get("delta_pos", 0.01))
     delta_neg = float(cfg.get("delta_neg", 0.01))
