@@ -45,10 +45,10 @@ def main(cfg: DictConfig):
     agent.initialize()
     agent.ray = False
     model = agent._drivor_model.cuda()
-    # freeze front (generator/perception/pos_embed/official scorer); train Loop block+gain+edit
+    # freeze front AND loop block (keep v38 calibrated readouts); train ONLY the gain head.
     for n, p in model.named_parameters():
-        p.requires_grad_(n.startswith("loop_evolution"))
-    train_params = [p for p in model.parameters() if p.requires_grad]
+        p.requires_grad_(False)
+    train_params = []
     opt = torch.optim.AdamW(train_params, lr=lr, weight_decay=1e-4)
 
     train_data, _ = build_datasets(cfg, agent)
@@ -88,7 +88,9 @@ def main(cfg: DictConfig):
             h_cand = loop.pos_embed(cand.reshape(B * K, -1)).reshape(B, K, dim)
             src = torch.zeros(K, dtype=torch.long, device=h_cand.device)
             h_ref = loop.shared.step(h_cand, src, kv)  # [B,K,dim]
-            gin = torch.cat([h_ref, delta], dim=-1).reshape(B * K, dim + 16)
+            # detach: gain head trains on frozen shared-block features so the gain loss
+            # does NOT corrupt the calibrated readouts the LCB inference gate relies on.
+            gin = torch.cat([h_ref.detach(), delta], dim=-1).reshape(B * K, dim + 16)
             pred = gain_head(gin).reshape(B, K, 2)
             gain_mu, log_var = pred[..., 0], pred[..., 1].clamp(-6, 6)
             target = torch.tanh(raw_gain / tau)
