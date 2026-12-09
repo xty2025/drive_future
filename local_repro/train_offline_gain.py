@@ -48,18 +48,15 @@ def main(cfg: DictConfig):
     # freeze front AND loop block (keep v38 calibrated readouts); train ONLY the gain head.
     for n, p in model.named_parameters():
         p.requires_grad_(False)
-    train_params = []
-    opt = torch.optim.AdamW(train_params, lr=lr, weight_decay=1e-4)
 
     train_data, _ = build_datasets(cfg, agent)
     loader = DataLoader(train_data, batch_size=4, shuffle=True, num_workers=2, drop_last=True)
     loop = model.loop_evolution
     dim = loop.dim
-    # gain regression head on candidate hidden (reuse loop gain_mlp trunk dim 144->...);
-    # here a dedicated head: candidate hidden + control perturbation -> gain + log_var
+    # dedicated gain head: candidate hidden -> gain + log_var (uncertainty for LCB gate)
     gain_head = torch.nn.Sequential(torch.nn.Linear(dim, 128), torch.nn.GELU(),
                                     torch.nn.Linear(128, 2)).cuda()
-    opt.add_param_group({"params": gain_head.parameters()})
+    opt = torch.optim.AdamW(gain_head.parameters(), lr=lr, weight_decay=1e-4)
 
     for ep in range(epochs):
         tot_loss = 0.0; nbatch = 0
