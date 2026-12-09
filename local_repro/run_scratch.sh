@@ -20,6 +20,9 @@ export PYTHONPATH="$ROOT:$ROOT/nuplan-devkit${PYTHONPATH:+:$PYTHONPATH}"
 export HYDRA_FULL_ERROR=1 PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
 export HF_HUB_OFFLINE=1
+# Fully offline: no network needed (local DINOv2 weights/data/metric_cache). Survives disconnect.
+export TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1
+export TIMM_USE_OLD_CACHE=1 no_proxy="*" NO_PROXY="*"
 cd "$ROOT"
 exec "$PY" navsim/planning/script/run_training.py \
     --config-name loop_evolution_training \

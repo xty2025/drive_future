@@ -21,6 +21,9 @@ export PYTHONPATH="$ROOT:$ROOT/nuplan-devkit${PYTHONPATH:+:$PYTHONPATH}"
 export HYDRA_FULL_ERROR=1 PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
 export HF_HUB_OFFLINE=1
+# Fully offline: local weights/data/metric_cache, no network. Survives disconnect.
+export TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1
+export TIMM_USE_OLD_CACHE=1 no_proxy="*" NO_PROXY="*"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}"
 
 # navtest 官方缓存（含 trajectory 的 official MetricCache，136 log / 12146 场景）
