@@ -92,13 +92,11 @@ def main(cfg: DictConfig):
         nodes, mags, kinds = sample_perturbations(B, proposals.device, th)
         K = nodes.shape[1]
         delta = project_edit(nodes.reshape(B * K, 6), th).reshape(B, K, 16)
-        anchor_rep = anchor[:, None].expand(B, K, 8, 3).reshape(B * K, 8, 3)
-        a_rep = a_p[:, 0][:, None].expand(B, K, 8).reshape(B * K, 8)
-        k_rep = k_p[:, 0][:, None].expand(B, K, 8).reshape(B * K, 8)
-        cand, finite, trust = apply_edit(anchor_rep.float(), a_rep, k_rep, v0.repeat_interleave(K),
-                                         delta.reshape(B * K, 16), th)
-        cand = cand.reshape(B, K, 8, 3)
-        geo_valid = torch.isfinite(cand).all(dim=(-1, -2)) & finite.reshape(B, K) & trust.reshape(B, K)
+        anchor_rep = anchor[:, None].expand(B, K, 8, 3)
+        a_rep = a_p[:, 0][:, None, None].expand(B, K, 8)
+        k_rep = k_p[:, 0][:, None, None].expand(B, K, 8)
+        cand, finite, trust = apply_edit(anchor_rep.float(), a_rep, k_rep, v0, delta, th)
+        geo_valid = torch.isfinite(cand).all(dim=(-1, -2)) & finite & trust
         # score candidates + anchor with official PDM
         scores_c = agent.compute_score(targets, cand, test=False)[2]  # [B,K,7]
         scores_a = agent.compute_score(targets, anchor.unsqueeze(1), test=False)[2]  # [B,1,7]
