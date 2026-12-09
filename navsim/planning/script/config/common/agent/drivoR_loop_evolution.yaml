@@ -28,6 +28,7 @@ config:
     # on a held-out calibration split (never navtest).
     final_arbiter: teacher
     router_enabled: false
+    fusion_router_enabled: true
     repair_rounds: 2
     accept_margin: 0.005
     warmstart_path: ""
@@ -84,3 +85,4 @@ loss:
   router_margin: 0.01
   anti_override_weight: 3.0
   distill_easy_thr: 0.0
+  fusion_router_weight: 0.5

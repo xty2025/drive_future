@@ -98,6 +98,7 @@ class LoopEvolutionLoss(nn.Module):
                  router_margin: float = 0.01,
                  anti_override_weight: float = 0.0,
                  distill_easy_thr: float = 0.0,
+                 fusion_router_weight: float = 0.0,
                  **kwargs):
         super().__init__()
         self.trajectory_weight = trajectory_weight
@@ -118,6 +119,7 @@ class LoopEvolutionLoss(nn.Module):
         self.router_margin = router_margin
         self.anti_override_weight = anti_override_weight
         self.distill_easy_thr = distill_easy_thr
+        self.fusion_router_weight = fusion_router_weight
 
     def diversity_loss(self, proposals: torch.Tensor) -> torch.Tensor:
         dist = torch.linalg.norm(proposals[:, :, None] - proposals[:, None], dim=-1, ord=1).mean(-1)
@@ -395,6 +397,29 @@ class LoopEvolutionLoss(nn.Module):
                     F.mse_loss(student_roots[k], teacher[k].detach()) for k in teacher]).mean()
             loss = loss + self.distill_anchor_weight * distill_loss
 
+        # ---- Fusion router: per-scene choice of DrivoR scorer (easy) vs Loop block (hard) ----
+        # Oracle label = 1 when the Loop block's best root is truly better than the DrivoR
+        # scorer's best root. Both classes occur naturally (easy->DrivoR, hard->Loop), so
+        # no collapse. Judges intrinsically from the scene at inference (zero-shot).
+        fusion_loss = _zero_like(pred_pdms)
+        fusion_acc = _zero_like(pred_pdms)
+        if self.fusion_router_weight > 0 and "fusion_alpha_logit" in pred:
+            di = pred["fusion_drivor_idx"]
+            li = pred["fusion_loop_idx"]
+            d_true = raw[..., 6].gather(1, di[:, None]).squeeze(1)
+            l_true = raw[..., 6].gather(1, li[:, None]).squeeze(1)
+            d_ok = label_ok.gather(1, di[:, None]).squeeze(1)
+            l_ok = label_ok.gather(1, li[:, None]).squeeze(1)
+            valid = d_ok & l_ok & torch.isfinite(d_true) & torch.isfinite(l_true)
+            label = (l_true > d_true + 1e-6).float()
+            if bool(valid.any()):
+                fusion_loss = F.binary_cross_entropy_with_logits(
+                    pred["fusion_alpha_logit"][valid], label[valid])
+                loss = loss + self.fusion_router_weight * fusion_loss
+                with torch.no_grad():
+                    pa = (pred["fusion_alpha_logit"][valid] > 0).float()
+                    fusion_acc = (pa == label[valid]).float().mean()
+
         # ---- Loop router: learn per-scene how many evolution rounds are worth running ----
         # Oracle-gain labels from the executed pool's true PDMS (raw[...,6], normalized
         # [0,1]): gain1 = best(roots+C1) - best(roots); gain2 = best(pool) - best(roots+C1).
@@ -463,6 +488,8 @@ class LoopEvolutionLoss(nn.Module):
             "gain_loss": gain_loss,
             "self_imi_loss": self_imi_loss,
             "distill_loss": distill_loss,
+            "fusion_loss": fusion_loss,
+            "fusion_acc": fusion_acc,
             "router_loss": router_loss,
             "route_acc": route_acc,
             "route0_frac": route_frac[0],

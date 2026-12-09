@@ -122,6 +122,15 @@ class DrivoRModel(nn.Module):
             }
             self.loop_evolution = LoopEvolution(config, self.loop_cfg, self.pos_embed,
                                                 self.scorer, weights)
+            # Fusion router: per-scene choice between the calibrated DrivoR scorer (easy,
+            # preserves baseline) and the weight-shared Loop block scorer (hard generalization).
+            # Reads the scene's root representation; judges intrinsically (zero-shot).
+            if bool(config.get("loop_evolution", {}).get("fusion_router_enabled", False)):
+                dim = int(config.tf_d_model)
+                self.fusion_router = nn.Sequential(
+                    nn.Linear(2 * dim, 64), nn.GELU(), nn.Linear(64, 1))
+                nn.init.zeros_(self.fusion_router[-1].weight)
+                nn.init.constant_(self.fusion_router[-1].bias, -3.0)
 
         self.b2d=config.b2d
 
@@ -398,6 +407,27 @@ class DrivoRModel(nn.Module):
                 traj = torch.where(emergency[:, None, None], torch.zeros_like(traj), traj)
                 output["selected"] = selected
                 output["trajectory"] = traj
+                if hasattr(self, "fusion_router"):
+                    nr_f = self.loop_cfg.n_roots
+                    d_pdm = official_pdm({k: comp[k][:, :nr_f] for k in comp}, weights)
+                    d_valid = output["geometry_valid"][:, :nr_f] & torch.isfinite(d_pdm)
+                    drivor_best = d_pdm.masked_fill(~d_valid, -float("inf")).argmax(dim=1)
+                    l_pdm = output["readouts"]["h3"][1][:, :nr_f]
+                    l_valid = output["geometry_valid"][:, :nr_f] & torch.isfinite(l_pdm)
+                    loop_best = l_pdm.masked_fill(~l_valid, -float("inf")).argmax(dim=1)
+                    pooled_f = emb[:, :nr_f].mean(dim=1)
+                    alpha_logit = self.fusion_router(
+                        torch.cat([pooled_f, ego_token.reshape(Bb, -1)], dim=-1)).squeeze(-1)
+                    alpha = torch.sigmoid(alpha_logit)
+                    fusion_selected = torch.where(alpha > 0.5, loop_best, drivor_best)
+                    fusion_traj = bank_geom.gather(
+                        1, fusion_selected[:, None, None, None].expand(Bb, 1, 8, 3)).squeeze(1)
+                    output["selected"] = fusion_selected
+                    output["trajectory"] = fusion_traj
+                    output["fusion_alpha"] = alpha
+                    output["fusion_alpha_logit"] = alpha_logit
+                    output["fusion_drivor_idx"] = drivor_best
+                    output["fusion_loop_idx"] = loop_best
             output["pred_logit2"] = None
             output["pred_agents_states"] = None
             output["pred_area_logit"] = None
