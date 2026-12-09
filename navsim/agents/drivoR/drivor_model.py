@@ -126,9 +126,11 @@ class DrivoRModel(nn.Module):
             # preserves baseline) and the weight-shared Loop block scorer (hard generalization).
             # Reads the scene's root representation; judges intrinsically (zero-shot).
             if bool(config.get("loop_evolution", {}).get("fusion_router_enabled", False)):
-                dim = int(config.tf_d_model)
+                # Pure competence input (no ego/scene identity) + dropout => the router
+                # must judge from intrinsic scorer competence, not memorize scenes
+                # (zero-shot generalization; NAVSIM has no good/bad scene labels).
                 self.fusion_router = nn.Sequential(
-                    nn.Linear(5 + dim, 64), nn.GELU(), nn.Linear(64, 1))
+                    nn.Linear(5, 32), nn.GELU(), nn.Dropout(0.3), nn.Linear(32, 1))
                 nn.init.zeros_(self.fusion_router[-1].weight)
                 nn.init.constant_(self.fusion_router[-1].bias, -3.0)
 
@@ -430,8 +432,7 @@ class DrivoRModel(nn.Module):
                     d_safe = d_safe_all.gather(1, drivor_best[:, None]).squeeze(1)
                     disagree = (d_max - l_max).abs()
                     feat = torch.stack([d_max, d_mean, l_max, d_safe, disagree], dim=-1)
-                    alpha_logit = self.fusion_router(
-                        torch.cat([feat, ego_token.reshape(Bb, -1)], dim=-1)).squeeze(-1)
+                    alpha_logit = self.fusion_router(feat).squeeze(-1)
                     alpha = torch.sigmoid(alpha_logit)
                     fusion_selected = torch.where(alpha > 0.5, loop_best, drivor_best)
                     fusion_traj = bank_geom.gather(
