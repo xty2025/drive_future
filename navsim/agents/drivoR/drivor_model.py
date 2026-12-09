@@ -128,7 +128,7 @@ class DrivoRModel(nn.Module):
             if bool(config.get("loop_evolution", {}).get("fusion_router_enabled", False)):
                 dim = int(config.tf_d_model)
                 self.fusion_router = nn.Sequential(
-                    nn.Linear(2 * dim, 64), nn.GELU(), nn.Linear(64, 1))
+                    nn.Linear(5 + dim, 64), nn.GELU(), nn.Linear(64, 1))
                 nn.init.zeros_(self.fusion_router[-1].weight)
                 nn.init.constant_(self.fusion_router[-1].bias, -3.0)
 
@@ -415,9 +415,23 @@ class DrivoRModel(nn.Module):
                     l_pdm = output["readouts"]["h3"][1][:, :nr_f]
                     l_valid = output["geometry_valid"][:, :nr_f] & torch.isfinite(l_pdm)
                     loop_best = l_pdm.masked_fill(~l_valid, -float("inf")).argmax(dim=1)
-                    pooled_f = emb[:, :nr_f].mean(dim=1)
+                    # Router input = intrinsic scorer-competence signal (no difficulty labels):
+                    # DrivoR root quality (max/mean pred PDMS), its best-root safety survival,
+                    # Loop block quality, and their disagreement. Easy => DrivoR high & safe.
+                    d_pred = torch.exp(d_pdm.masked_fill(~d_valid, -float("inf"))) / 12.0
+                    l_pred = torch.exp(l_pdm.masked_fill(~l_valid, -float("inf"))) / 12.0
+                    d_max = d_pred.max(dim=1).values
+                    l_max = l_pred.max(dim=1).values
+                    d_mean = d_pred.sum(dim=1) / d_valid.sum(dim=1).clamp(min=1)
+                    safe_keys_f = ("no_at_fault_collisions", "drivable_area_compliance",
+                                   "time_to_collision_within_bound")
+                    d_safe_all = torch.stack([comp[k][:, :nr_f].sigmoid() for k in safe_keys_f],
+                                             dim=-1).min(dim=-1).values
+                    d_safe = d_safe_all.gather(1, drivor_best[:, None]).squeeze(1)
+                    disagree = (d_max - l_max).abs()
+                    feat = torch.stack([d_max, d_mean, l_max, d_safe, disagree], dim=-1)
                     alpha_logit = self.fusion_router(
-                        torch.cat([pooled_f, ego_token.reshape(Bb, -1)], dim=-1)).squeeze(-1)
+                        torch.cat([feat, ego_token.reshape(Bb, -1)], dim=-1)).squeeze(-1)
                     alpha = torch.sigmoid(alpha_logit)
                     fusion_selected = torch.where(alpha > 0.5, loop_best, drivor_best)
                     fusion_traj = bank_geom.gather(
